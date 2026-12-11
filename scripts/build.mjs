@@ -35,7 +35,8 @@ await copyFile("src/popup/index.html", join(outDir, "popup.html"));
 await copyFile("src/popup/popup.css", join(outDir, "popup.css"));
 await cp("_locales", join(outDir, "_locales"), { recursive: true });
 
-// Icons: copy SVG sources and generate crisp PNGs for the toolbar / store listing.
+// Copy SVG sources and generate crisp PNGs for the toolbar / store listing.
+// Only these icons are bundled; other files under assets/ stay out of dist/.
 await copyFile("assets/icons/icon.svg", join(outDir, "icons/icon.svg"));
 for (const size of [16, 32, 48, 128]) {
   const png = renderShieldPng(size);

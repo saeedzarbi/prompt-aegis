@@ -140,6 +140,26 @@ describe("zero-network guarantee", () => {
     expect(pkg.homepage).toBe("https://ramonasep.ir");
   });
 
+  it("ships only extension icons from assets, not README demo media", () => {
+    const build = readFileSync("scripts/build.mjs", "utf8");
+    expect(build).toContain('copyFile("assets/icons/icon.svg"');
+    expect(build).not.toMatch(/["']assets\/demo\.gif["']/);
+    expect(build).not.toMatch(/\bcp\(\s*["']assets\/?["']/);
+
+    const packager = readFileSync("scripts/package.mjs", "utf8");
+    expect(packager).toContain("demo.gif");
+    expect(packager).toContain("must not include README media");
+
+    for (const dir of ["dist", "dist-firefox"]) {
+      if (!existsSync(dir)) continue;
+      const bundled = readdirSync(dir, { recursive: true }).map(String);
+      const leaked = bundled.filter(
+        (name) => name === "demo.gif" || name.endsWith("/demo.gif") || name.endsWith("\\demo.gif"),
+      );
+      expect(leaked).toEqual([]);
+    }
+  });
+
   it("popup credit links are noopener and do not load remote assets into the extension", () => {
     const html = readFileSync("src/popup/index.html", "utf8");
     expect(html).toContain('rel="noopener noreferrer"');
