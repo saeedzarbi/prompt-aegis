@@ -1,0 +1,30 @@
+{
+  "name": "prompt-aegis",
+  "version": "0.1.0",
+  "description": "Local-only, auditable browser extension that masks secrets and PII before they reach AI chat interfaces.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "author": "Saeed Zarbi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/saeedzarbi/prompt-aegis.git"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run typecheck && npm test"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
