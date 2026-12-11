@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Prompt Aegis",
-  "version": "1.0.0",
-  "description": "Local-only masking of secrets and PII before they reach AI chat interfaces. No telemetry, no network access.",
+  "version": "1.1.0",
+  "description": "Local-only masking of secrets and PII (including text file attachments) before they reach AI chat interfaces. No telemetry, no network access.",
   "minimum_chrome_version": "110",
   "permissions": ["storage"],
   "background": {

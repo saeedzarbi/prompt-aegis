@@ -11,11 +11,12 @@ export interface DetectorToggles {
 
 /**
  * User preferences persisted in `chrome.storage.local`.
- * Defaults favour protection: everything on, paste interception enabled.
+ * Defaults favour protection: everything on, paste + file interception enabled.
  */
 export interface ExtensionSettings {
   enabled: boolean;
   interceptPaste: boolean;
+  interceptFiles: boolean;
   detectors: DetectorToggles;
   /** Exact original values that must never be masked. */
   allowlist: string[];
@@ -26,6 +27,7 @@ export interface ExtensionSettings {
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   enabled: true,
   interceptPaste: true,
+  interceptFiles: true,
   detectors: { secrets: true, pii: true, iranian: true },
   allowlist: [],
   denylist: [],
@@ -39,8 +41,6 @@ const SECRET_TYPES = new Set<EntityType>([
   "GENERIC_SECRET",
   "DB_CONNECTION_STRING",
 ]);
-
-const PII_TYPES = new Set<EntityType>(["EMAIL", "IPV4", "CREDIT_CARD"]);
 
 const IRANIAN_TYPES = new Set<EntityType>(["IR_NATIONAL_ID", "IR_IBAN", "IR_BANK_CARD"]);
 
@@ -61,6 +61,7 @@ export function normalizeSettings(raw: unknown): ExtensionSettings {
   return {
     enabled: src["enabled"] === undefined ? DEFAULT_SETTINGS.enabled : Boolean(src["enabled"]),
     interceptPaste: src["interceptPaste"] === undefined ? DEFAULT_SETTINGS.interceptPaste : Boolean(src["interceptPaste"]),
+    interceptFiles: src["interceptFiles"] === undefined ? DEFAULT_SETTINGS.interceptFiles : Boolean(src["interceptFiles"]),
     detectors: {
       secrets: detectors["secrets"] === undefined ? true : Boolean(detectors["secrets"]),
       pii: detectors["pii"] === undefined ? true : Boolean(detectors["pii"]),
@@ -78,6 +79,7 @@ export async function loadSettings(): Promise<ExtensionSettings> {
   const stored = (await chrome.storage.local.get([
     "enabled",
     "interceptPaste",
+    "interceptFiles",
     "detectors",
     "allowlist",
     "denylist",

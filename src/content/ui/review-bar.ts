@@ -2,7 +2,15 @@ import type { Detection } from "../../core/types";
 import { summariseDetections } from "../guard";
 import { REVIEW_BAR_CSS } from "./review-bar-styles";
 
-export type ReviewAction = "mask-and-send" | "edit" | "send-anyway" | "dismiss";
+export type ReviewAction =
+  | "mask-and-send"
+  | "edit"
+  | "send-anyway"
+  | "mask-and-attach"
+  | "attach-anyway"
+  | "dismiss";
+
+export type ReviewMode = "text" | "file";
 
 export interface ReviewBarPayload {
   detections: readonly Detection[];
@@ -12,6 +20,15 @@ export interface ReviewBarPayload {
   /** When true, only a dismiss action is shown (blocked / error states). */
   blocked?: boolean;
   reason?: string;
+  /** Extra summary line (e.g. filenames) shown above detection counts. */
+  detail?: string;
+  /** Text composer vs file attachment button labels. */
+  mode?: ReviewMode;
+  /**
+   * File-only: when true, Mask & Attach is hidden (oversized / sensitive binary
+   * with nothing to sanitize). Attach Anyway + Cancel remain.
+   */
+  attachOnly?: boolean;
 }
 
 export interface ReviewBarController {
@@ -72,6 +89,7 @@ export function createReviewBar(options: ReviewBarOptions = {}): ReviewBarContro
   function show(payload: ReviewBarPayload): Promise<ReviewAction> {
     if (resolveAction) finish("dismiss");
 
+    const reviewMode: ReviewMode = payload.mode ?? "text";
     const panel = document.createElement("div");
     panel.className = "aegis-panel";
     panel.setAttribute("data-tone", payload.tone ?? (payload.blocked ? "danger" : "warning"));
@@ -81,22 +99,35 @@ export function createReviewBar(options: ReviewBarOptions = {}): ReviewBarContro
 
     const title = document.createElement("p");
     title.className = "aegis-title";
-    title.textContent = payload.title ?? (payload.blocked ? "Send blocked" : "Sensitive data detected");
+    title.textContent =
+      payload.title ??
+      (payload.blocked ? "Send blocked" : reviewMode === "file" ? "Sensitive file attachment" : "Sensitive data detected");
     panel.append(title);
+
+    if (payload.detail) {
+      const detail = document.createElement("p");
+      detail.className = "aegis-summary";
+      detail.textContent = payload.detail;
+      panel.append(detail);
+    }
 
     const summary = document.createElement("p");
     summary.className = "aegis-summary";
     if (payload.blocked) {
       summary.textContent = payload.reason ?? "The masked text could not be verified in the composer.";
-    } else {
+    } else if (payload.detections.length > 0) {
       summary.textContent = summariseDetections(payload.detections);
+    } else if (payload.reason) {
+      summary.textContent = payload.reason;
+    } else {
+      summary.textContent = reviewMode === "file" ? "Attachment requires confirmation." : "";
     }
-    panel.append(summary);
+    if (summary.textContent) panel.append(summary);
 
-    if (!payload.blocked) {
+    if (!payload.blocked && payload.maskedPreview) {
       const preview = document.createElement("pre");
       preview.className = "aegis-preview";
-      preview.textContent = truncate(payload.maskedPreview, 480);
+      preview.textContent = truncate(payload.maskedPreview, reviewMode === "file" ? 1500 : 480);
       panel.append(preview);
     }
 
@@ -105,6 +136,16 @@ export function createReviewBar(options: ReviewBarOptions = {}): ReviewBarContro
 
     if (payload.blocked) {
       actions.append(button("Dismiss", "aegis-btn aegis-btn-primary", () => finish("dismiss")));
+    } else if (reviewMode === "file") {
+      if (!payload.attachOnly) {
+        actions.append(button("Mask & Attach", "aegis-btn aegis-btn-primary", () => finish("mask-and-attach")));
+      }
+      actions.append(
+        button("Attach Anyway", "aegis-btn aegis-btn-danger", () => {
+          showAttachAnywayConfirm(panel, finish);
+        }),
+      );
+      actions.append(button("Cancel", "aegis-btn aegis-btn-ghost", () => finish("dismiss")));
     } else {
       actions.append(button("Mask & Send", "aegis-btn aegis-btn-primary", () => finish("mask-and-send")));
       actions.append(button("Edit", "aegis-btn", () => finish("edit")));
@@ -162,6 +203,24 @@ function showSendAnywayConfirm(panel: HTMLElement, finish: (action: ReviewAction
   const row = document.createElement("div");
   row.className = "aegis-actions";
   row.append(button("Yes, send unmasked once", "aegis-btn aegis-btn-danger", () => finish("send-anyway")));
+  row.append(
+    button("No, keep reviewing", "aegis-btn", () => {
+      confirm?.remove();
+    }),
+  );
+  confirm.append(row);
+  panel.append(confirm);
+}
+
+function showAttachAnywayConfirm(panel: HTMLElement, finish: (action: ReviewAction) => void): void {
+  let confirm = panel.querySelector<HTMLElement>(".aegis-confirm");
+  if (confirm) return;
+  confirm = document.createElement("div");
+  confirm.className = "aegis-confirm";
+  confirm.textContent = "This will attach the original unmasked file(s) to the AI site. Are you sure?";
+  const row = document.createElement("div");
+  row.className = "aegis-actions";
+  row.append(button("Yes, attach unmasked", "aegis-btn aegis-btn-danger", () => finish("attach-anyway")));
   row.append(
     button("No, keep reviewing", "aegis-btn", () => {
       confirm?.remove();

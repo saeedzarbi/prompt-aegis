@@ -9,6 +9,7 @@ import { clearVault, sessionVaultSize } from "../content/session-vault";
 
 const enabledEl = document.getElementById("enabled") as HTMLInputElement;
 const pasteEl = document.getElementById("intercept-paste") as HTMLInputElement;
+const filesEl = document.getElementById("intercept-files") as HTMLInputElement;
 const secretsEl = document.getElementById("det-secrets") as HTMLInputElement;
 const piiEl = document.getElementById("det-pii") as HTMLInputElement;
 const iranianEl = document.getElementById("det-iranian") as HTMLInputElement;
@@ -29,6 +30,7 @@ function readForm(): ExtensionSettings {
   return normalizeSettings({
     enabled: enabledEl.checked,
     interceptPaste: pasteEl.checked,
+    interceptFiles: filesEl.checked,
     detectors: {
       secrets: secretsEl.checked,
       pii: piiEl.checked,
@@ -42,6 +44,7 @@ function readForm(): ExtensionSettings {
 function writeForm(settings: ExtensionSettings): void {
   enabledEl.checked = settings.enabled;
   pasteEl.checked = settings.interceptPaste;
+  filesEl.checked = settings.interceptFiles;
   secretsEl.checked = settings.detectors.secrets;
   piiEl.checked = settings.detectors.pii;
   iranianEl.checked = settings.detectors.iranian;
@@ -80,7 +83,7 @@ async function init(): Promise<void> {
   refreshStatusBadge(settings);
   await refreshVaultCount();
 
-  for (const el of [enabledEl, pasteEl, secretsEl, piiEl, iranianEl]) {
+  for (const el of [enabledEl, pasteEl, filesEl, secretsEl, piiEl, iranianEl]) {
     el.addEventListener("change", () => {
       void persist();
     });

@@ -3,6 +3,14 @@ import { ChatGptAdapter } from "../adapters/chatgpt";
 import { Masker } from "../core/masker";
 import { loadSettings, normalizeSettings, type ExtensionSettings } from "../core/settings";
 import { killEvent } from "./events";
+import {
+  assignFilesToInput,
+  buildDataTransfer,
+  buildMaskedFiles,
+  clearFileInput,
+  scanFiles,
+  shouldInterceptFilesSync,
+} from "./file-guard";
 import { applyMaskedText, commitMask, evaluateSubmit, evaluateText, type GuardOutcome } from "./guard";
 import { loadVault, mergeVault, vaultStorageKey } from "./session-vault";
 import { createUnmasker } from "./unmasker";
@@ -24,6 +32,11 @@ let settings: ExtensionSettings = normalizeSettings({});
 let bypassOnce = false;
 let handling = false;
 
+/** One-shot bypass for synthetic `change` on a specific file input. */
+const bypassFileInputs = new WeakSet<HTMLInputElement>();
+/** One-shot bypass for a synthetic `drop` we re-dispatched. */
+let bypassDrop = false;
+
 const CAPTURE: AddEventListenerOptions = { capture: true };
 
 // Attach guards immediately — before any async storage work.
@@ -33,6 +46,8 @@ if (adapter) {
   window.addEventListener("paste", onPaste, CAPTURE);
   window.addEventListener("click", onPointerLike, CAPTURE);
   window.addEventListener("pointerdown", onPointerLike, CAPTURE);
+  window.addEventListener("change", onFileChange, CAPTURE);
+  window.addEventListener("drop", onDrop, CAPTURE);
   void bootstrap();
 }
 
@@ -99,7 +114,6 @@ function onBeforeInput(event: Event): void {
   if (!settings.enabled || !adapter) return;
   if (!isInsideComposer(event.target)) return;
 
-  // ProseMirror often commits a send via insertParagraph on Enter.
   if (isSubmitBeforeInput(event)) {
     interceptSubmit(event);
   }
@@ -108,15 +122,31 @@ function onBeforeInput(event: Event): void {
 function onPointerLike(event: Event): void {
   if (!settings.enabled || !adapter) return;
   if (!adapter.isSendButton(event.target)) return;
-  // Prefer pointerdown so we stop the gesture before click handlers run.
   if (event.type === "click" && event.defaultPrevented) return;
   interceptSubmit(event);
 }
 
 function onPaste(event: Event): void {
   if (!(event instanceof ClipboardEvent)) return;
-  if (!settings.enabled || !adapter || !settings.interceptPaste) return;
+  if (!settings.enabled || !adapter) return;
   if (bypassOnce) return;
+
+  // File paste (e.g. OS clipboard file) — before text paste handling.
+  const clipFiles = event.clipboardData?.files;
+  if (settings.interceptFiles && clipFiles && clipFiles.length > 0) {
+    const files = Array.from(clipFiles);
+    if (shouldInterceptFilesSync(files)) {
+      killEvent(event);
+      void handleFileBatchReview(files, {
+        kind: "paste",
+        target: event.target,
+      });
+      return;
+    }
+    // Images-only / passthrough — leave for the page (and optional text paste below).
+  }
+
+  if (!settings.interceptPaste) return;
   if (!isInsideComposer(event.target)) return;
 
   const pasted = event.clipboardData?.getData("text/plain") ?? "";
@@ -125,12 +155,160 @@ function onPaste(event: Event): void {
   const outcome = evaluateText(pasted, masker);
   if (outcome.action !== "needs-review") return;
 
-  // Resolve the exact composer before the review bar steals focus.
   const composer = adapter.findComposer(document, event.target) ?? focusedEditable();
-
-  // Raw secrets must never enter ProseMirror state.
   killEvent(event);
   void handlePasteReview(outcome, composer);
+}
+
+function onFileChange(event: Event): void {
+  if (!settings.enabled || !adapter || !settings.interceptFiles) return;
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || input.type !== "file") return;
+
+  if (bypassFileInputs.has(input)) {
+    bypassFileInputs.delete(input);
+    return;
+  }
+
+  const files = input.files ? Array.from(input.files) : [];
+  if (files.length === 0) return;
+  if (!shouldInterceptFilesSync(files)) return;
+
+  killEvent(event);
+  void handleFileBatchReview(files, { kind: "input-change", input });
+}
+
+function onDrop(event: Event): void {
+  if (!(event instanceof DragEvent)) return;
+  if (!settings.enabled || !adapter || !settings.interceptFiles) return;
+
+  if (bypassDrop) {
+    bypassDrop = false;
+    return;
+  }
+
+  const list = event.dataTransfer?.files;
+  if (!list || list.length === 0) return;
+
+  const files = Array.from(list);
+  if (!shouldInterceptFilesSync(files)) return;
+
+  const dropTarget = event.target;
+  killEvent(event);
+  void handleFileBatchReview(files, { kind: "drop", dropTarget });
+}
+
+type FileDelivery =
+  | { kind: "input-change"; input: HTMLInputElement }
+  | { kind: "drop"; dropTarget: EventTarget | null }
+  | { kind: "paste"; target: EventTarget | null };
+
+async function handleFileBatchReview(files: File[], delivery: FileDelivery): Promise<void> {
+  if (!adapter || handling) return;
+  handling = true;
+  try {
+    const batch = await scanFiles(files, masker);
+
+    if (!batch.needsReview) {
+      // Clean after sniff (or all passthrough) — deliver originals.
+      await deliverFiles(
+        files,
+        delivery,
+        batch.results.every((r) => r.status === "passthrough") ? "passthrough" : "clean",
+      );
+      return;
+    }
+
+    const hasMaskable = batch.results.some((r) => r.status === "needs-mask");
+    const action = await reviewBar.show({
+      mode: "file",
+      attachOnly: !hasMaskable,
+      detections: batch.detections,
+      maskedPreview: batch.maskedPreview,
+      detail: batch.filenames.length > 0 ? `Files: ${batch.filenames.join(", ")}` : undefined,
+      reason: batch.summary,
+      title: "Sensitive file attachment",
+      tone: "warning",
+    });
+
+    if (action === "dismiss") {
+      if (delivery.kind === "input-change") clearFileInput(delivery.input);
+      return;
+    }
+
+    if (action === "mask-and-attach") {
+      const finalFiles = buildMaskedFiles(batch.results, masker);
+      await persistVault();
+      unmasker?.setMapping(masker.getMapping());
+      await deliverFiles(finalFiles, delivery, "masked");
+      return;
+    }
+
+    if (action === "attach-anyway") {
+      await deliverFiles(files, delivery, "anyway");
+    }
+  } finally {
+    handling = false;
+  }
+}
+
+async function deliverFiles(
+  files: readonly File[],
+  delivery: FileDelivery,
+  _reason: "clean" | "masked" | "anyway" | "passthrough",
+): Promise<void> {
+  if (delivery.kind === "input-change") {
+    assignFilesToInput(delivery.input, files);
+    bypassFileInputs.add(delivery.input);
+    delivery.input.dispatchEvent(new Event("change", { bubbles: true }));
+    return;
+  }
+
+  if (delivery.kind === "drop") {
+    const dt = buildDataTransfer(files);
+    const target = delivery.dropTarget instanceof EventTarget ? delivery.dropTarget : document;
+    bypassDrop = true;
+    try {
+      const dropEvent = new DragEvent("drop", {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: dt,
+      });
+      target.dispatchEvent(dropEvent);
+    } catch {
+      // DragEvent + DataTransfer may be limited; fall back to a visible file input.
+      const input = findNearbyFileInput(delivery.dropTarget);
+      if (input) {
+        assignFilesToInput(input, files);
+        bypassFileInputs.add(input);
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      bypassDrop = false;
+    }
+    setTimeout(() => {
+      bypassDrop = false;
+    }, 500);
+    return;
+  }
+
+  // Paste with files: prefer assigning to a nearby file input; otherwise no-op
+  // (raw paste was already killed — user can Mask & Attach into an input if present).
+  if (delivery.kind === "paste") {
+    const input = findNearbyFileInput(delivery.target);
+    if (input) {
+      assignFilesToInput(input, files);
+      bypassFileInputs.add(input);
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
+}
+
+function findNearbyFileInput(target: EventTarget | null): HTMLInputElement | null {
+  if (target instanceof Element) {
+    const scoped = target.closest("form")?.querySelector<HTMLInputElement>('input[type="file"]');
+    if (scoped) return scoped;
+  }
+  return document.querySelector<HTMLInputElement>('input[type="file"]');
 }
 
 /**
@@ -151,7 +329,6 @@ function interceptSubmit(event: Event): void {
       ? evaluateSubmit(adapter, composer, masker)
       : { action: "blocked" as const, reason: "composer-not-found" as const };
     if (check.action === "allow") {
-      // Verified clean (masked or no secrets) — let this one event through.
       return;
     }
     killEvent(event);
@@ -202,7 +379,6 @@ async function handlePasteReview(
         reviewBar.showBlocked("Could not verify the masked paste in the editor. Nothing was inserted.");
         return;
       }
-      // Confirm no raw secrets remain in what the editor reports.
       if (evaluateText(adapter.readComposerText(composer), masker).action !== "allow") {
         reviewBar.showBlocked("Editor still reports sensitive data after paste mask. Fail-closed.");
         return;
@@ -250,7 +426,6 @@ async function handleSubmitReview(
         reviewBar.showBlocked("Masked text could not be verified in the composer. Send blocked (fail-closed).");
         return;
       }
-      // Re-read: if ProseMirror ignored the write, fail closed instead of sending.
       const verify = evaluateSubmit(adapter, composer, masker);
       if (verify.action !== "allow") {
         reviewBar.showBlocked("Editor state still contains sensitive data after mask. Send blocked (fail-closed).");
@@ -336,7 +511,6 @@ function isSubmitKey(event: KeyboardEvent): boolean {
 }
 
 function isSubmitBeforeInput(event: InputEvent): boolean {
-  // ProseMirror maps Enter → insertParagraph (send) and Shift+Enter → insertLineBreak.
   return event.inputType === "insertParagraph";
 }
 

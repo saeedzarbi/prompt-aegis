@@ -3,11 +3,11 @@
 [![CI](https://github.com/saeedzarbi/prompt-aegis/actions/workflows/ci.yml/badge.svg)](https://github.com/saeedzarbi/prompt-aegis/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4)
-![Status](https://img.shields.io/badge/status-v1.0-brightgreen)
+![Status](https://img.shields.io/badge/status-v1.1-brightgreen)
 
 **A local-only, auditable browser extension that masks secrets and personal data before they reach AI chat interfaces** such as ChatGPT, Claude and Gemini, and restores them in the replies so the conversation still reads naturally.
 
-> **Status: v1.0.** Paste + submit interception, Shadow DOM review bar, session vault, reversible reply unmasking, detector toggles and allow/deny lists are implemented. Site UIs change often — when selectors break, the extension **fails closed** (blocks send) rather than leaking.
+> **Status: v1.1.** Paste + submit interception, **local text-file attachment redaction** (picker / drop / paste), Shadow DOM review bar, session vault, reversible reply unmasking, detector toggles and allow/deny lists. Site UIs change often — when selectors break, the extension **fails closed** rather than leaking.
 
 ## Why
 
@@ -30,7 +30,7 @@ Prompt Aegis aims to be one small, readable codebase that covers code and secret
 | **Fail-closed** | If the page layout is not recognised or the masked text cannot be verifiably written back, the send is blocked rather than letting raw text through. |
 | **Least privilege** | Only the `storage` permission, and only three HTTPS origins. |
 
-## Features (v1.0)
+## Features (v1.1)
 
 | | Capability | Status |
 | --- | --- | --- |
@@ -38,12 +38,13 @@ Prompt Aegis aims to be one small, readable codebase that covers code and secret
 | 👤 | **PII:** email addresses, IPv4 addresses, credit cards (Luhn) | ✅ |
 | 🇮🇷 | **Iranian identifiers with checksums:** national ID, Sheba / IBAN, bank cards (Luhn + BIN). Latin, Persian and Arabic-Indic digits | ✅ |
 | 📋 | **Paste interception** (toggle in popup, on by default) and **submit guard** (Enter / Send) | ✅ |
-| 🛡️ | **Pre-send Review Bar** (Shadow DOM): entity counts, masked preview, Mask & Send / Edit / Send Anyway (once) | ✅ |
+| 📎 | **Text file attachment redaction** (file picker / drop / clipboard file): `.env`, logs, JSON/YAML, source files; images passthrough; oversized / `.p12`/`.kdbx` warned | ✅ |
+| 🛡️ | **Pre-send Review Bar** (Shadow DOM): Mask & Send / Edit / Send Anyway, plus Mask & Attach / Attach Anyway for files | ✅ |
 | ♻️ | **Reversible unmasking** via `chrome.storage.session` vault + Reveal / Hide / Copy Unmasked on replies | ✅ |
-| 🎛️ | **Popup:** enable switch, site status, detector categories, paste toggle, allow/deny lists, session counter, Clear Session Vault | ✅ |
+| 🎛️ | **Popup:** enable, paste, file scan, detectors, allow/deny lists, session counter, Clear Session Vault | ✅ |
 | 🧱 | **Fail-closed** rewrite verification on ChatGPT, Claude and Gemini adapters | ✅ |
 | 🧠 | Optional local ONNX NER | 🔜 Planned |
-| 📄 | PDF / image redaction | 🔜 Planned |
+| 📄 | PDF / image OCR redaction | 🔜 Planned |
 | 🌐 | Firefox build, more sites | 🔜 Planned |
 
 ## How it works
