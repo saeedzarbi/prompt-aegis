@@ -2,7 +2,7 @@ import { BaseAdapter, type AdapterSelectors } from "./base";
 import { insertViaEditorPipeline, writeRichEditor } from "./editor-write";
 
 /**
- * ChatGPT uses a ProseMirror contenteditable (`#prompt-textarea`).
+ * ChatGPT uses ProseMirror contenteditables (often more than one in the DOM).
  * Raw `textContent` / `innerText` writes are ignored by ProseMirror's document
  * model, so submit would still send the unmasked prompt. All writes go through
  * the editor input pipeline and are fail-closed on verification.
@@ -14,10 +14,12 @@ export class ChatGptAdapter extends BaseAdapter {
 
   protected readonly selectors: AdapterSelectors = {
     composer: [
+      'div.ProseMirror[contenteditable="true"][aria-label="Ask ChatGPT"]',
       "#prompt-textarea",
       'div[contenteditable="true"]#prompt-textarea',
       'div.ProseMirror[contenteditable="true"]#prompt-textarea',
       "div.ProseMirror#prompt-textarea",
+      'div.ProseMirror[contenteditable="true"][role="textbox"]',
       'div.ProseMirror[contenteditable="true"]',
       'div[contenteditable="true"][data-testid="composer"]',
       'form div[contenteditable="true"][role="textbox"]',

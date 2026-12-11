@@ -125,9 +125,12 @@ function onPaste(event: Event): void {
   const outcome = evaluateText(pasted, masker);
   if (outcome.action !== "needs-review") return;
 
+  // Resolve the exact composer before the review bar steals focus.
+  const composer = adapter.findComposer(document, event.target) ?? focusedEditable();
+
   // Raw secrets must never enter ProseMirror state.
   killEvent(event);
-  void handlePasteReview(outcome);
+  void handlePasteReview(outcome, composer);
 }
 
 /**
@@ -140,7 +143,7 @@ function interceptSubmit(event: Event): void {
     return;
   }
 
-  const composer = adapter.findComposer(document) ?? focusedEditable();
+  const composer = adapter.findComposer(document, event.target) ?? focusedEditable();
 
   if (bypassOnce) {
     bypassOnce = false;
@@ -173,7 +176,10 @@ function interceptSubmit(event: Event): void {
   void handleSubmitReview(outcome, composer, event);
 }
 
-async function handlePasteReview(outcome: Extract<GuardOutcome, { action: "needs-review" }>): Promise<void> {
+async function handlePasteReview(
+  outcome: Extract<GuardOutcome, { action: "needs-review" }>,
+  composer: HTMLElement | null,
+): Promise<void> {
   if (!adapter || handling) return;
   handling = true;
   try {
@@ -184,7 +190,6 @@ async function handlePasteReview(outcome: Extract<GuardOutcome, { action: "needs
       tone: "warning",
     });
 
-    const composer = adapter.findComposer(document) ?? focusedEditable();
     if (!composer) {
       reviewBar.showBlocked("Composer not found; paste was blocked.");
       return;
@@ -337,11 +342,11 @@ function isSubmitBeforeInput(event: InputEvent): boolean {
 
 function isInsideComposer(target: EventTarget | null): boolean {
   if (!adapter || !(target instanceof Node)) return false;
-  const composer = adapter.findComposer(document);
-  if (!composer) {
+  const composers = adapter.findComposers(document);
+  if (composers.length === 0) {
     return target instanceof HTMLElement && (target.isContentEditable || target instanceof HTMLTextAreaElement);
   }
-  return composer === target || composer.contains(target);
+  return composers.some((composer) => composer === target || composer.contains(target));
 }
 
 function focusedEditable(): HTMLElement | null {

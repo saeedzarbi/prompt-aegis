@@ -63,8 +63,14 @@ export interface SiteAdapter {
   /** Exact hostnames this adapter is responsible for. */
   readonly hostnames: readonly string[];
   matches(url: URL): boolean;
-  /** Locate the prompt composer, or `null` if the page layout is not recognised. */
-  findComposer(root: ParentNode): HTMLElement | null;
+  /** All usable composer matches (deduplicated), including hidden ones. */
+  findComposers(root: ParentNode): HTMLElement[];
+  /**
+   * Locate the active prompt composer, or `null` if the page layout is not recognised.
+   * When `target` is provided (event target / send button), prefer the composer that
+   * contains it or shares its form — critical when multiple ProseMirror editors exist.
+   */
+  findComposer(root: ParentNode, target?: EventTarget | null): HTMLElement | null;
   readComposerText(composer: HTMLElement): string;
   /**
    * Replace the composer contents. Must read the value back and return `true`

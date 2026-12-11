@@ -12,6 +12,7 @@ function fakeAdapter(overrides: Partial<SiteAdapter> & { text?: string; write?: 
     id: "fake",
     hostnames: ["example.test"],
     matches: () => true,
+    findComposers: () => [composer],
     findComposer: () => composer,
     readComposerText: () => text,
     writeComposerText: (_el, next) => {
