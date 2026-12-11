@@ -20,17 +20,15 @@ export interface UnmaskerOptions {
 
 /**
  * Observe assistant replies for `[TYPE_N]` placeholders and offer a local
- * Reveal / Hide + Copy Unmasked toolbar. Display swaps stay in the isolated
- * content-script world; the composer is never modified by this module.
+ * Reveal / Hide + Copy Unmasked toolbar. The toolbar is shown only when at
+ * least one mapped placeholder is present in an assistant reply on the page.
  */
 export function createUnmasker(adapter: SiteAdapter, options: UnmaskerOptions = {}): UnmaskerController {
   const mode = options.shadowMode ?? "closed";
   let mapping: Mapping = Object.create(null) as Mapping;
   let enabled = true;
   let revealed = false;
-  /** text node -> masked text (placeholders as received from the model) */
   const maskedSnapshots = new WeakMap<Text, string>();
-  /** text node -> unmasked text */
   const unmaskedSnapshots = new WeakMap<Text, string>();
 
   const host = document.createElement("div");
@@ -42,6 +40,7 @@ export function createUnmasker(adapter: SiteAdapter, options: UnmaskerOptions = 
   const bar = document.createElement("div");
   bar.className = "aegis-unmask-bar";
   bar.hidden = true;
+  bar.setAttribute("hidden", "");
   bar.dir = "auto";
 
   const revealBtn = document.createElement("button");
@@ -92,32 +91,48 @@ export function createUnmasker(adapter: SiteAdapter, options: UnmaskerOptions = 
     if (!enabled) {
       revealed = false;
       restoreAllMasked();
-      bar.hidden = true;
+      setBarVisible(false);
     } else {
       scan();
     }
   }
 
+  function setBarVisible(visible: boolean): void {
+    bar.hidden = !visible;
+    if (visible) bar.removeAttribute("hidden");
+    else bar.setAttribute("hidden", "");
+  }
+
+  function isAssistantReply(el: HTMLElement): boolean {
+    // Never treat the composer (or anything inside it) as an assistant reply.
+    const composer = adapter.findComposer(document);
+    if (composer && (el === composer || composer.contains(el))) return false;
+    return true;
+  }
+
   function scan(): void {
     if (!enabled || Object.keys(mapping).length === 0) {
-      bar.hidden = true;
+      setBarVisible(false);
       return;
     }
 
-    let found = false;
+    let foundInReply = false;
     for (const container of adapter.findResponseNodes(document)) {
+      if (!isAssistantReply(container)) continue;
+
       const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const textNode = node as Text;
         const current = textNode.nodeValue ?? "";
         if (!current) continue;
 
+        // Only act on placeholders that resolve via the active session mapping.
         const baseline = maskedSnapshots.get(textNode) ?? current;
-        if (!textContainsMappedPlaceholder(baseline, mapping) && !textContainsMappedPlaceholder(current, mapping)) {
-          continue;
-        }
+        const hasMapped =
+          textContainsMappedPlaceholder(current, mapping) || textContainsMappedPlaceholder(baseline, mapping);
+        if (!hasMapped) continue;
 
-        found = true;
+        foundInReply = true;
         const masked = textContainsMappedPlaceholder(current, mapping) ? current : baseline;
         const restored = unmask(masked, mapping);
         maskedSnapshots.set(textNode, masked);
@@ -132,8 +147,8 @@ export function createUnmasker(adapter: SiteAdapter, options: UnmaskerOptions = 
       }
     }
 
-    bar.hidden = !found;
-    if (!found) {
+    setBarVisible(foundInReply);
+    if (!foundInReply) {
       revealed = false;
       revealBtn.textContent = "Reveal originals";
     }
@@ -141,6 +156,7 @@ export function createUnmasker(adapter: SiteAdapter, options: UnmaskerOptions = 
 
   function applyRevealState(): void {
     for (const container of adapter.findResponseNodes(document)) {
+      if (!isAssistantReply(container)) continue;
       const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const textNode = node as Text;
@@ -166,6 +182,7 @@ export function createUnmasker(adapter: SiteAdapter, options: UnmaskerOptions = 
   async function copyUnmasked(): Promise<void> {
     const chunks: string[] = [];
     for (const container of adapter.findResponseNodes(document)) {
+      if (!isAssistantReply(container)) continue;
       const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const textNode = node as Text;

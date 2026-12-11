@@ -1,6 +1,8 @@
 import { adapterFor } from "../adapters";
+import { ChatGptAdapter } from "../adapters/chatgpt";
 import { Masker } from "../core/masker";
 import { loadSettings, normalizeSettings, type ExtensionSettings } from "../core/settings";
+import { killEvent } from "./events";
 import { applyMaskedText, commitMask, evaluateSubmit, evaluateText, type GuardOutcome } from "./guard";
 import { loadVault, mergeVault, vaultStorageKey } from "./session-vault";
 import { createUnmasker } from "./unmasker";
@@ -8,10 +10,7 @@ import { createReviewBar } from "./ui/review-bar";
 
 /**
  * Content script entry point.
- *  1. Intercept paste (optional) and submit (Enter / Send).
- *  2. Fail closed when a rewrite cannot be verified.
- *  3. Keep a Shadow DOM review bar for Mask & Send / Edit / Send Anyway.
- *  4. Reveal placeholders in assistant replies from the session vault.
+ * Capture-phase listeners run before ProseMirror/React so unmasked submits never fire.
  */
 
 const adapter = adapterFor(new URL(location.href));
@@ -20,8 +19,11 @@ const reviewBar = createReviewBar();
 const unmasker = adapter ? createUnmasker(adapter) : null;
 
 let settings: ExtensionSettings = normalizeSettings({});
+/** Allows exactly one subsequent submit after a verified masked rewrite (or Send Anyway). */
 let bypassOnce = false;
 let handling = false;
+
+const CAPTURE: AddEventListenerOptions = { capture: true };
 
 async function bootstrap(): Promise<void> {
   if (!adapter) return;
@@ -51,35 +53,99 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  document.addEventListener("keydown", onKeyDown, true);
-  document.addEventListener("click", onClick, true);
-  document.addEventListener("paste", onPaste, true);
+  // Window + document, capture phase: beat ProseMirror/React handlers.
+  for (const target of [window, document]) {
+    target.addEventListener("keydown", onKeyDown, CAPTURE);
+    target.addEventListener("beforeinput", onBeforeInput, CAPTURE);
+    target.addEventListener("paste", onPaste, CAPTURE);
+    target.addEventListener("click", onPointerLike, CAPTURE);
+    target.addEventListener("pointerdown", onPointerLike, CAPTURE);
+  }
 }
 
-function onKeyDown(event: KeyboardEvent): void {
+function onKeyDown(event: Event): void {
+  if (!(event instanceof KeyboardEvent)) return;
   if (!settings.enabled || !adapter) return;
   if (!isSubmitKey(event) || !isInsideComposer(event.target)) return;
-  void handleSubmit(event);
+  interceptSubmit(event);
 }
 
-function onClick(event: MouseEvent): void {
+function onBeforeInput(event: Event): void {
+  if (!(event instanceof InputEvent)) return;
+  if (!settings.enabled || !adapter) return;
+  if (!isInsideComposer(event.target)) return;
+
+  // ProseMirror often commits a send via insertParagraph on Enter.
+  if (isSubmitBeforeInput(event)) {
+    interceptSubmit(event);
+    return;
+  }
+}
+
+function onPointerLike(event: Event): void {
   if (!settings.enabled || !adapter) return;
   if (!adapter.isSendButton(event.target)) return;
-  void handleSubmit(event);
+  // Prefer pointerdown so we stop the gesture before click handlers run.
+  if (event.type === "click" && event.defaultPrevented) return;
+  interceptSubmit(event);
 }
 
-function onPaste(event: ClipboardEvent): void {
-  if (!settings.enabled || !adapter || !settings.interceptPaste || bypassOnce) return;
+function onPaste(event: Event): void {
+  if (!(event instanceof ClipboardEvent)) return;
+  if (!settings.enabled || !adapter || !settings.interceptPaste) return;
+  if (bypassOnce) return;
   if (!isInsideComposer(event.target)) return;
+
   const pasted = event.clipboardData?.getData("text/plain") ?? "";
   if (!pasted) return;
 
   const outcome = evaluateText(pasted, masker);
   if (outcome.action !== "needs-review") return;
 
-  event.preventDefault();
-  event.stopImmediatePropagation();
+  // Raw secrets must never enter ProseMirror state.
+  killEvent(event);
   void handlePasteReview(outcome);
+}
+
+/**
+ * Synchronous gate: decide + kill the event before yielding to the review UI.
+ * Re-validates on bypassOnce so a failed ProseMirror write cannot leak.
+ */
+function interceptSubmit(event: Event): void {
+  if (!adapter || handling) {
+    if (handling) killEvent(event);
+    return;
+  }
+
+  const composer = adapter.findComposer(document) ?? focusedEditable();
+
+  if (bypassOnce) {
+    bypassOnce = false;
+    const check = composer ? evaluateSubmit(adapter, composer, masker) : { action: "blocked" as const, reason: "composer-not-found" as const };
+    if (check.action === "allow") {
+      // Verified clean (masked or no secrets) — let this one event through.
+      return;
+    }
+    killEvent(event);
+    reviewBar.showBlocked(
+      check.action === "blocked"
+        ? describeBlocked(check.reason)
+        : "Composer still contains sensitive data after masking. Send blocked (fail-closed).",
+    );
+    return;
+  }
+
+  const outcome = evaluateSubmit(adapter, composer, masker);
+  if (outcome.action === "allow") return;
+
+  killEvent(event);
+
+  if (outcome.action === "blocked") {
+    reviewBar.showBlocked(describeBlocked(outcome.reason));
+    return;
+  }
+
+  void handleSubmitReview(outcome, composer, event);
 }
 
 async function handlePasteReview(outcome: Extract<GuardOutcome, { action: "needs-review" }>): Promise<void> {
@@ -101,9 +167,14 @@ async function handlePasteReview(outcome: Extract<GuardOutcome, { action: "needs
 
     if (action === "mask-and-send" || action === "edit") {
       const committed = commitMask(masker, outcome.originalText);
-      const ok = applyMaskedText(adapter, composer, committed.maskedText);
+      const ok = insertMaskedIntoComposer(composer, committed.maskedText);
       if (!ok) {
         reviewBar.showBlocked("Could not verify the masked paste in the editor. Nothing was inserted.");
+        return;
+      }
+      // Confirm no raw secrets remain in what the editor reports.
+      if (evaluateText(adapter.readComposerText(composer), masker).action !== "allow") {
+        reviewBar.showBlocked("Editor still reports sensitive data after paste mask. Fail-closed.");
         return;
       }
       await persistVault();
@@ -112,40 +183,22 @@ async function handlePasteReview(outcome: Extract<GuardOutcome, { action: "needs
     }
 
     if (action === "send-anyway") {
-      const ok = applyMaskedText(adapter, composer, outcome.originalText);
+      const ok = insertMaskedIntoComposer(composer, outcome.originalText);
       if (!ok) {
-        // Fall back to execCommand insertText for paste-anyway.
-        composer.focus();
-        document.execCommand("insertText", false, outcome.originalText);
+        reviewBar.showBlocked("Could not insert paste text into the editor.");
       }
-      return;
     }
   } finally {
     handling = false;
   }
 }
 
-async function handleSubmit(event: Event): Promise<void> {
-  if (!adapter || handling) return;
-
-  if (bypassOnce) {
-    bypassOnce = false;
-    return;
-  }
-
-  const composer = adapter.findComposer(document) ?? focusedEditable();
-  const outcome = evaluateSubmit(adapter, composer, masker);
-
-  if (outcome.action === "allow") return;
-
-  event.preventDefault();
-  event.stopImmediatePropagation();
-
-  if (outcome.action === "blocked") {
-    reviewBar.showBlocked(describeBlocked(outcome.reason));
-    return;
-  }
-
+async function handleSubmitReview(
+  outcome: Extract<GuardOutcome, { action: "needs-review" }>,
+  composer: HTMLElement | null,
+  sourceEvent: Event,
+): Promise<void> {
+  if (!adapter) return;
   handling = true;
   try {
     const action = await reviewBar.show({
@@ -167,24 +220,15 @@ async function handleSubmit(event: Event): Promise<void> {
         reviewBar.showBlocked("Masked text could not be verified in the composer. Send blocked (fail-closed).");
         return;
       }
+      // Re-read: if ProseMirror ignored the write, fail closed instead of sending.
+      const verify = evaluateSubmit(adapter, composer, masker);
+      if (verify.action !== "allow") {
+        reviewBar.showBlocked("Editor state still contains sensitive data after mask. Send blocked (fail-closed).");
+        return;
+      }
       await persistVault();
       unmasker?.setMapping(masker.getMapping());
-      // Re-dispatch submit after verification.
-      bypassOnce = true;
-      requestAnimationFrame(() => {
-        if (event instanceof KeyboardEvent) {
-          composer.dispatchEvent(
-            new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-          );
-        } else {
-          const send = findSendNear(composer);
-          send?.click();
-        }
-        // Safety: clear bypass if the site ignored the synthetic event.
-        setTimeout(() => {
-          bypassOnce = false;
-        }, 500);
-      });
+      queueVerifiedSend(composer, sourceEvent);
       return;
     }
 
@@ -195,6 +239,11 @@ async function handleSubmit(event: Event): Promise<void> {
         reviewBar.showBlocked("Could not write masked text for editing. Send blocked.");
         return;
       }
+      const verify = evaluateSubmit(adapter, composer, masker);
+      if (verify.action !== "allow") {
+        reviewBar.showBlocked("Editor state still contains sensitive data after mask. Fail-closed.");
+        return;
+      }
       await persistVault();
       unmasker?.setMapping(masker.getMapping());
       return;
@@ -202,23 +251,35 @@ async function handleSubmit(event: Event): Promise<void> {
 
     if (action === "send-anyway") {
       bypassOnce = true;
-      requestAnimationFrame(() => {
-        if (event instanceof KeyboardEvent) {
-          composer.dispatchEvent(
-            new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-          );
-        } else {
-          const send = findSendNear(composer);
-          send?.click();
-        }
-        setTimeout(() => {
-          bypassOnce = false;
-        }, 500);
-      });
+      queueVerifiedSend(composer, sourceEvent);
     }
   } finally {
     handling = false;
   }
+}
+
+function insertMaskedIntoComposer(composer: HTMLElement, text: string): boolean {
+  if (!adapter) return false;
+  if (adapter instanceof ChatGptAdapter) {
+    return adapter.insertMaskedPaste(composer, text);
+  }
+  return applyMaskedText(adapter, composer, text);
+}
+
+function queueVerifiedSend(composer: HTMLElement, sourceEvent: Event): void {
+  bypassOnce = true;
+  requestAnimationFrame(() => {
+    if (sourceEvent instanceof KeyboardEvent || sourceEvent instanceof InputEvent) {
+      composer.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }),
+      );
+    } else {
+      findSendNear(composer)?.click();
+    }
+    setTimeout(() => {
+      bypassOnce = false;
+    }, 800);
+  });
 }
 
 async function persistVault(): Promise<void> {
@@ -240,16 +301,26 @@ function isSubmitKey(event: KeyboardEvent): boolean {
   return event.key === "Enter" && !event.shiftKey && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey;
 }
 
+function isSubmitBeforeInput(event: InputEvent): boolean {
+  // ProseMirror maps Enter → insertParagraph (send) and Shift+Enter → insertLineBreak.
+  return event.inputType === "insertParagraph";
+}
+
 function isInsideComposer(target: EventTarget | null): boolean {
   if (!adapter || !(target instanceof Node)) return false;
   const composer = adapter.findComposer(document);
-  if (!composer) return target instanceof HTMLElement && (target.isContentEditable || target instanceof HTMLTextAreaElement);
+  if (!composer) {
+    return target instanceof HTMLElement && (target.isContentEditable || target instanceof HTMLTextAreaElement);
+  }
   return composer === target || composer.contains(target);
 }
 
 function focusedEditable(): HTMLElement | null {
   const active = document.activeElement;
-  if (active instanceof HTMLElement && (active.isContentEditable || active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement)) {
+  if (
+    active instanceof HTMLElement &&
+    (active.isContentEditable || active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement)
+  ) {
     return active;
   }
   return null;
