@@ -28,6 +28,17 @@ if (!files.some((f) => f.replace(/\\/g, "/").endsWith("manifest.json"))) {
   throw new Error(`No manifest.json under ${srcDir}. Run the matching build first.`);
 }
 
+// README media such as assets/demo.gif is not part of the extension bundle.
+const readmeMedia = files.filter((f) => {
+  const norm = f.replace(/\\/g, "/");
+  return norm === "demo.gif" || norm.endsWith("/demo.gif");
+});
+if (readmeMedia.length > 0) {
+  throw new Error(
+    `Store zip must not include README media (${readmeMedia.join(", ")}). Only extension icons belong in the bundle.`,
+  );
+}
+
 await writeZip(outPath, srcDir, files);
 console.log(`Wrote ${outPath} (${files.length} files)`);
 

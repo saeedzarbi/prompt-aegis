@@ -12,6 +12,12 @@
 
 Built by [Saeed Zarbi](https://github.com/saeedzarbi) · [Ramona Sepehr](https://ramonasep.ir).
 
+## Demo
+
+![Prompt Aegis demo](assets/demo.gif)
+
+*Prompt Aegis intercepts sensitive data locally before submission on AI chat apps.*
+
 ## Why
 
 People paste stack traces, `.env` files, customer records and invoices into AI chats every day. Existing "privacy" extensions tend to fall into one of three groups:
