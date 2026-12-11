@@ -10,7 +10,8 @@ import { createReviewBar } from "./ui/review-bar";
 
 /**
  * Content script entry point.
- * Capture-phase listeners run before ProseMirror/React so unmasked submits never fire.
+ * Capture-phase listeners attach synchronously BEFORE any await so a storage
+ * error can never leave the page unprotected.
  */
 
 const adapter = adapterFor(new URL(location.href));
@@ -25,41 +26,64 @@ let handling = false;
 
 const CAPTURE: AddEventListenerOptions = { capture: true };
 
+// Attach guards immediately — before any async storage work.
+if (adapter) {
+  window.addEventListener("keydown", onKeyDown, CAPTURE);
+  window.addEventListener("beforeinput", onBeforeInput, CAPTURE);
+  window.addEventListener("paste", onPaste, CAPTURE);
+  window.addEventListener("click", onPointerLike, CAPTURE);
+  window.addEventListener("pointerdown", onPointerLike, CAPTURE);
+  void bootstrap();
+}
+
 async function bootstrap(): Promise<void> {
   if (!adapter) return;
 
-  settings = await loadSettings();
-  masker.configure({ settings });
+  try {
+    settings = await loadSettings();
+    masker.configure({ settings });
+  } catch {
+    settings = normalizeSettings({});
+    masker.configure({ settings });
+  }
 
-  const vault = await loadVault(vaultStorageKey());
-  masker.hydrate(vault);
-  unmasker?.setMapping(masker.getMapping());
+  try {
+    const vault = await loadVault(vaultStorageKey());
+    masker.hydrate(vault);
+    unmasker?.setMapping(masker.getMapping());
+  } catch {
+    // Vault unavailable — masker starts empty; interception still works.
+  }
+
   unmasker?.setEnabled(settings.enabled);
 
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local") {
-      void (async () => {
-        settings = await loadSettings();
-        masker.configure({ settings });
-        unmasker?.setEnabled(settings.enabled);
-      })();
-    }
-    if (area === "session") {
-      void (async () => {
-        const next = await loadVault(vaultStorageKey());
-        masker.hydrate(next);
-        unmasker?.setMapping(masker.getMapping());
-      })();
-    }
-  });
-
-  // Window + document, capture phase: beat ProseMirror/React handlers.
-  for (const target of [window, document]) {
-    target.addEventListener("keydown", onKeyDown, CAPTURE);
-    target.addEventListener("beforeinput", onBeforeInput, CAPTURE);
-    target.addEventListener("paste", onPaste, CAPTURE);
-    target.addEventListener("click", onPointerLike, CAPTURE);
-    target.addEventListener("pointerdown", onPointerLike, CAPTURE);
+  try {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local") {
+        void (async () => {
+          try {
+            settings = await loadSettings();
+            masker.configure({ settings });
+            unmasker?.setEnabled(settings.enabled);
+          } catch {
+            // keep previous settings
+          }
+        })();
+      }
+      if (area === "session") {
+        void (async () => {
+          try {
+            const next = await loadVault(vaultStorageKey());
+            masker.hydrate(next);
+            unmasker?.setMapping(masker.getMapping());
+          } catch {
+            // keep previous vault
+          }
+        })();
+      }
+    });
+  } catch {
+    // storage.onChanged unavailable — popup toggles won't hot-reload; defaults still apply.
   }
 }
 
@@ -78,7 +102,6 @@ function onBeforeInput(event: Event): void {
   // ProseMirror often commits a send via insertParagraph on Enter.
   if (isSubmitBeforeInput(event)) {
     interceptSubmit(event);
-    return;
   }
 }
 
@@ -121,7 +144,9 @@ function interceptSubmit(event: Event): void {
 
   if (bypassOnce) {
     bypassOnce = false;
-    const check = composer ? evaluateSubmit(adapter, composer, masker) : { action: "blocked" as const, reason: "composer-not-found" as const };
+    const check = composer
+      ? evaluateSubmit(adapter, composer, masker)
+      : { action: "blocked" as const, reason: "composer-not-found" as const };
     if (check.action === "allow") {
       // Verified clean (masked or no secrets) — let this one event through.
       return;
@@ -283,7 +308,11 @@ function queueVerifiedSend(composer: HTMLElement, sourceEvent: Event): void {
 }
 
 async function persistVault(): Promise<void> {
-  await mergeVault(masker.getMapping(), vaultStorageKey());
+  try {
+    await mergeVault(masker.getMapping(), vaultStorageKey());
+  } catch {
+    // In-memory masker mapping still works for this tab.
+  }
 }
 
 function describeBlocked(reason: "composer-not-found" | "read-failed" | "write-failed"): string {
@@ -334,5 +363,3 @@ function findSendNear(composer: HTMLElement): HTMLElement | null {
   }
   return null;
 }
-
-bootstrap();

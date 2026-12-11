@@ -11,6 +11,7 @@ import {
   clearVault,
   loadVault,
   mergeVault,
+  resetMemoryVaultForTests,
   saveVault,
   sessionVaultSize,
   vaultStorageKey,
@@ -211,10 +212,12 @@ describe("reversible reply unmasking", () => {
 
 describe("chrome.storage.session vault lifecycle", () => {
   beforeEach(() => {
+    resetMemoryVaultForTests();
     installChromeSessionMock();
   });
 
   afterEach(() => {
+    resetMemoryVaultForTests();
     vi.unstubAllGlobals();
   });
 

@@ -24,7 +24,7 @@ This document describes the design of Prompt Aegis and the guarantees it tries t
 | T2 | The extension itself leaks data (telemetry, remote logging, supply chain) | No network APIs, no host permissions, CSP `connect-src 'none'`, zero runtime dependencies **(enforced)** |
 | T3 | Chat site changes its DOM and the extension silently stops protecting | Fail-closed submit guard: unknown layout or unverifiable rewrite blocks the send |
 | T4 | The chat page's JavaScript reads the token mapping | Mapping lives in the content-script isolated world and `chrome.storage.session` (extension-only). Never written to the page DOM, `window`, or `localStorage` |
-| T5 | Mapping persists after the browser session and is recovered from disk | `chrome.storage.session` is memory-backed and cleared when the browser closes |
+| T5 | Mapping persists after the browser session and is recovered from disk | `chrome.storage.session` is memory-backed and cleared when the browser closes; content scripts fall back to an in-tab Map if session access is denied |
 | T6 | Malicious page triggers or spoofs extension behaviour | No `web_accessible_resources`, no `externally_connectable`, no message listeners **(enforced)**; review UI uses closed Shadow DOM |
 | T7 | Over-broad permissions enlarge the blast radius | Only `storage`; content script restricted to three HTTPS origins **(enforced)** |
 | T8 | Regex denial of service from crafted prompts | Detectors use bounded quantifiers and are covered by tests |
@@ -35,10 +35,11 @@ Out of scope: a compromised browser profile, other extensions with page access, 
 
 The guarantee is layered so that no single mistake breaks it:
 
-1. **Manifest:** no `host_permissions`, no `background` service worker, no `externally_connectable`, no `web_accessible_resources`.
+1. **Manifest:** no `host_permissions`, no `externally_connectable`, no `web_accessible_resources`. A minimal `background` service worker exists solely to call `chrome.storage.session.setAccessLevel(TRUSTED_AND_UNTRUSTED_CONTEXTS)` so content scripts can use session storage (Chrome MV3 default is trusted contexts only).
 2. **CSP:** extension pages use `default-src 'none'; connect-src 'none'; script-src 'self'`.
 3. **Static checks:** the test suite fails if `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, `eval`, `new Function`, remote `<script>` tags or `chrome.runtime` messaging appear under `src/`.
 4. **Dependencies:** `package.json` has no `dependencies`. Build tools are dev-only and are not shipped.
+5. **Content-script boot:** capture-phase listeners register synchronously before any `await`; vault/settings loads are try/caught with an in-memory vault fallback so a storage denial can never disable protection.
 
 Caveat: content scripts execute in the context of the page's network policy, so layer 2 does not constrain them. Layers 1, 3 and 4 and code review are what protect the content script, which is why the check in layer 3 is part of CI.
 

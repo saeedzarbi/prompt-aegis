@@ -8,7 +8,11 @@ await rm("dist", { recursive: true, force: true });
 await mkdir("dist/icons", { recursive: true });
 
 await build({
-  entryPoints: { content: "src/content/index.ts", popup: "src/popup/popup.ts" },
+  entryPoints: {
+    content: "src/content/index.ts",
+    popup: "src/popup/popup.ts",
+    background: "src/background/index.ts",
+  },
   outdir: "dist",
   bundle: true,
   format: "iife",

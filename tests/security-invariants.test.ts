@@ -39,10 +39,12 @@ describe("manifest", () => {
     expect(raw).not.toMatch(/\*:\/\/\*|https?:\/\/\*\//);
   });
 
-  it("exposes nothing to web pages and has no background network surface", () => {
+  it("exposes nothing to web pages and keeps the background surface minimal", () => {
     expect(manifest.web_accessible_resources).toBeUndefined();
     expect(manifest.externally_connectable).toBeUndefined();
-    expect(manifest.background).toBeUndefined();
+    // Background exists only to set chrome.storage.session access level for content scripts.
+    expect(manifest.background).toEqual({ service_worker: "background.js" });
+    expect(manifest.background.type).toBeUndefined();
   });
 
   it("forbids network connections and remote code in extension pages", () => {
@@ -73,6 +75,13 @@ describe("zero-network guarantee", () => {
       expect(offenders).toEqual([]);
     });
   }
+
+  it("background service worker only touches storage access level", () => {
+    const bg = readFileSync("src/background/index.ts", "utf8");
+    expect(bg).toContain("setAccessLevel");
+    expect(bg).toContain("TRUSTED_AND_UNTRUSTED_CONTEXTS");
+    expect(bg).not.toMatch(/\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon/);
+  });
 
   it("has no runtime dependencies", () => {
     const pkg = JSON.parse(readFileSync("package.json", "utf8"));
