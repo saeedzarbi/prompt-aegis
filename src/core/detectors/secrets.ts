@@ -1,4 +1,5 @@
 import type { Detection, Detector } from "../types";
+import { looksLikeHash, looksLikeIdentifier, looksLikeUuid } from "./context";
 import { regexDetector } from "./util";
 
 /** Priorities: secrets outrank PII so a credential is never mislabelled as an email, IP, etc. */
@@ -9,6 +10,7 @@ export const SECRET_PRIORITY = {
   JWT: 90,
   DB_CONNECTION_STRING: 90,
   GENERIC_SECRET: 70,
+  ENV_SECRET: 72,
 } as const;
 
 const PLACEHOLDER_VALUES =
@@ -17,8 +19,9 @@ const ALREADY_MASKED = /^\[[A-Z0-9_]+_\d+\]$/;
 
 function looksLikeSecretValue(value: string, quoted: boolean): boolean {
   if (PLACEHOLDER_VALUES.test(value) || ALREADY_MASKED.test(value)) return false;
+  if (looksLikeUuid(value) || looksLikeHash(value)) return false;
   // An unquoted all-letters value is almost always a variable name: `token = currentToken`.
-  if (!quoted && /^[A-Za-z_][A-Za-z_.]*$/.test(value)) return false;
+  if (!quoted && looksLikeIdentifier(value)) return false;
   return true;
 }
 
@@ -90,6 +93,41 @@ export const genericSecretDetector: Detector = {
   },
 };
 
+/**
+ * Extra recall for `.env`, JSON, YAML and log-style assignments where the key name
+ * clearly indicates a secret but the generic pattern may miss YAML/JSON spacing.
+ */
+const ENV_SECRET_PATTERN =
+  /(?:^|[\n\r,{])[ \t]*["']?(?:[\w.-]*(?:SECRET|PASSWORD|PASSWD|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY|CLIENT[_-]?SECRET|AUTH)[\w.-]*)["']?[ \t]*[:=][ \t]*(?:(["'`])([^"'`\n\r]{6,})\1|([^\s,#;]{6,}))/gim;
+
+export const envSecretDetector: Detector = {
+  id: "secrets.env-assignment",
+  entityTypes: ["GENERIC_SECRET"],
+  detect(text) {
+    const found: Detection[] = [];
+    for (const m of text.matchAll(new RegExp(ENV_SECRET_PATTERN.source, ENV_SECRET_PATTERN.flags + "d"))) {
+      const quotedSpan = m.indices?.[2];
+      const bareSpan = m.indices?.[3];
+      const span = quotedSpan ?? bareSpan;
+      if (!span) continue;
+      let value = text.slice(span[0], span[1]).replace(/[.,;]+$/, "");
+      if (!value || ALREADY_MASKED.test(value)) continue;
+      if (!looksLikeSecretValue(value, quotedSpan !== undefined)) continue;
+      // Prefer the trimmed span end when trailing punctuation was stripped.
+      const end = span[0] + value.length;
+      found.push({
+        type: "GENERIC_SECRET",
+        start: span[0],
+        end,
+        value,
+        detectorId: "secrets.env-assignment",
+        priority: SECRET_PRIORITY.ENV_SECRET,
+      });
+    }
+    return found;
+  },
+};
+
 export const dbConnectionStringDetector = regexDetector({
   id: "secrets.db-connection-string",
   type: "DB_CONNECTION_STRING",
@@ -107,5 +145,6 @@ export const secretDetectors: Detector[] = [
   awsAccessKeyDetector,
   jwtDetector,
   dbConnectionStringDetector,
+  envSecretDetector,
   genericSecretDetector,
 ];

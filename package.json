@@ -1,6 +1,6 @@
 {
   "name": "prompt-aegis",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Local-only, auditable browser extension that masks secrets and PII before they reach AI chat interfaces.",
   "private": true,
   "type": "module",
@@ -24,7 +24,8 @@
     "@types/chrome": "^0.3.10",
     "@types/node": "^26.6.12",
     "esbuild": "^0.28.2",
+    "happy-dom": "^20.0.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.2"
+    "vitest": "3.2.4"
   }
 }

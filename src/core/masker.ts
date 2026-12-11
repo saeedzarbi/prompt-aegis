@@ -1,8 +1,11 @@
 import { defaultDetectors } from "./detectors";
+import { createDenylistDetector } from "./detectors/denylist";
+import { isCategoryEnabled, type ExtensionSettings } from "./settings";
 import type { Detection, Detector, EntityType, Mapping, MaskResult } from "./types";
 
 export interface MaskerOptions {
   detectors?: readonly Detector[];
+  settings?: ExtensionSettings;
 }
 
 /** `[EMAIL_1]`: bracketed, upper-case, human-readable and easy for a model to copy verbatim. */
@@ -40,22 +43,81 @@ const LOOSE_PLACEHOLDER = /[[({<【⟦「]{1,2}[ \t]*([A-Za-z][A-Za-z0-9_\\ \t-]
 
 /**
  * Stateful, session-scoped masker. The same original value always receives the same
- * placeholder within a session, and the mapping lives only in this object's memory.
+ * placeholder within a session. Mapping may be hydrated from / synced to
+ * `chrome.storage.session` by the content script.
  */
 export class Masker {
-  private readonly detectors: readonly Detector[];
+  private detectors: readonly Detector[];
+  private settings: ExtensionSettings | undefined;
   private readonly valueToPlaceholder = new Map<string, string>();
   private readonly mapping: Mapping = Object.create(null) as Mapping;
   private readonly counters = new Map<EntityType, number>();
 
   constructor(options: MaskerOptions = {}) {
-    this.detectors = options.detectors ?? defaultDetectors;
+    this.settings = options.settings;
+    this.detectors = options.detectors ?? this.buildDetectors(options.settings);
+  }
+
+  /** Replace detector set / filters after settings load or change. */
+  configure(options: MaskerOptions): void {
+    if (options.settings) this.settings = options.settings;
+    this.detectors = options.detectors ?? this.buildDetectors(this.settings);
+  }
+
+  /** Restore placeholders and counters from a previously persisted vault mapping. */
+  hydrate(mapping: Mapping): void {
+    this.reset();
+    for (const [placeholder, value] of Object.entries(mapping)) {
+      this.mapping[placeholder] = value;
+      const parsed = /^\[([A-Z0-9_]+)_(\d+)\]$/.exec(placeholder);
+      if (parsed) {
+        const type = parsed[1] as EntityType;
+        const index = Number(parsed[2]);
+        this.valueToPlaceholder.set(`${type}\u0000${value}`, placeholder);
+        const prev = this.counters.get(type) ?? 0;
+        if (index > prev) this.counters.set(type, index);
+      }
+    }
   }
 
   detect(text: string): Detection[] {
-    return resolveOverlaps(this.detectors.flatMap((d) => d.detect(text)));
+    const raw = resolveOverlaps(this.detectors.flatMap((d) => d.detect(text)));
+    return raw.filter((d) => this.accepts(d));
   }
 
+  /**
+   * Preview a masked result without mutating session counters or the vault mapping.
+   * Use this for review UI; call `mask()` only when the user commits.
+   */
+  preview(text: string): MaskResult {
+    const detections = this.detect(text);
+    const previewMapping = { ...this.mapping };
+    const localCounters = new Map(this.counters);
+    const localValueToPh = new Map(this.valueToPlaceholder);
+
+    const placeholderFor = (d: Detection): string => {
+      const key = `${d.type}\u0000${d.value}`;
+      const existing = localValueToPh.get(key);
+      if (existing) return existing;
+      const index = (localCounters.get(d.type) ?? 0) + 1;
+      localCounters.set(d.type, index);
+      const placeholder = formatPlaceholder(d.type, index);
+      localValueToPh.set(key, placeholder);
+      previewMapping[placeholder] = d.value;
+      return placeholder;
+    };
+
+    let cursor = 0;
+    let maskedText = "";
+    for (const d of detections) {
+      maskedText += text.slice(cursor, d.start) + placeholderFor(d);
+      cursor = d.end;
+    }
+    maskedText += text.slice(cursor);
+    return { maskedText, detections, mapping: previewMapping };
+  }
+
+  /** Mask text and commit new placeholders into the session mapping. */
   mask(text: string): MaskResult {
     const detections = this.detect(text);
     let cursor = 0;
@@ -82,6 +144,23 @@ export class Masker {
 
   get size(): number {
     return Object.keys(this.mapping).length;
+  }
+
+  getMapping(): Mapping {
+    return { ...this.mapping };
+  }
+
+  private accepts(d: Detection): boolean {
+    if (this.settings && !isCategoryEnabled(this.settings, d.type)) return false;
+    const allow = this.settings?.allowlist ?? [];
+    if (allow.some((entry) => entry && (d.value === entry || d.value.includes(entry)))) return false;
+    return true;
+  }
+
+  private buildDetectors(settings: ExtensionSettings | undefined): Detector[] {
+    const base = [...defaultDetectors];
+    if (settings?.denylist?.length) base.push(createDenylistDetector(settings.denylist));
+    return base;
   }
 
   private placeholderFor(d: Detection): string {
@@ -114,4 +193,18 @@ export function unmask(text: string, mapping: Mapping): string {
   }
   if (byKey.size === 0) return text;
   return text.replace(LOOSE_PLACEHOLDER, (whole, inner: string) => byKey.get(canonicalKey(inner)) ?? whole);
+}
+
+/** True if `text` contains any known placeholder form that resolves via `mapping`. */
+export function textContainsMappedPlaceholder(text: string, mapping: Mapping): boolean {
+  if (Object.keys(mapping).length === 0) return false;
+  const byKey = new Map<string, string>();
+  for (const placeholder of Object.keys(mapping)) {
+    byKey.set(canonicalKey(placeholder), placeholder);
+  }
+  for (const match of text.matchAll(new RegExp(LOOSE_PLACEHOLDER.source, "g"))) {
+    const inner = match[1];
+    if (inner && byKey.has(canonicalKey(inner))) return true;
+  }
+  return false;
 }

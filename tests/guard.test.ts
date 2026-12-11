@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { adapterFor, adapters } from "../src/adapters";
 import { createMasker } from "../src/core/masker";
 import type { SiteAdapter } from "../src/core/types";
-import { evaluateSubmit } from "../src/content/guard";
+import { applyMaskedText, evaluateSubmit, evaluateText, summariseDetections } from "../src/content/guard";
 
 const composer = {} as HTMLElement;
 
@@ -31,10 +31,16 @@ describe("evaluateSubmit (fail-closed rules)", () => {
     expect(outcome).toEqual({ action: "allow" });
   });
 
-  it("masks sensitive prompts in place and cancels the submit for review", () => {
+  it("requests review for sensitive prompts without mutating the vault until commit", () => {
+    const masker = createMasker();
     const adapter = fakeAdapter({ text: "my mail is a@b.co" });
-    expect(evaluateSubmit(adapter, composer, createMasker())).toEqual({ action: "masked", count: 1 });
-    expect(adapter.readComposerText(composer)).toBe("my mail is [EMAIL_1]");
+    const outcome = evaluateSubmit(adapter, composer, masker);
+    expect(outcome.action).toBe("needs-review");
+    if (outcome.action !== "needs-review") return;
+    expect(outcome.count).toBe(1);
+    expect(outcome.maskedText).toBe("my mail is [EMAIL_1]");
+    expect(masker.size).toBe(0);
+    expect(adapter.readComposerText(composer)).toBe("my mail is a@b.co");
   });
 
   it("blocks when the composer cannot be found", () => {
@@ -50,9 +56,24 @@ describe("evaluateSubmit (fail-closed rules)", () => {
     expect(evaluateSubmit(adapter, composer, createMasker())).toEqual({ action: "blocked", reason: "read-failed" });
   });
 
-  it("blocks when the masked text cannot be verifiably written back", () => {
+  it("applyMaskedText reports write failures for fail-closed callers", () => {
     const adapter = fakeAdapter({ text: "mail a@b.co", write: false });
-    expect(evaluateSubmit(adapter, composer, createMasker())).toEqual({ action: "blocked", reason: "write-failed" });
+    expect(applyMaskedText(adapter, composer, "mail [EMAIL_1]")).toBe(false);
+  });
+});
+
+describe("evaluateText / summariseDetections", () => {
+  it("flags pasted secrets for review", () => {
+    const outcome = evaluateText('API_KEY=abcd1234efgh5678', createMasker());
+    expect(outcome.action).toBe("needs-review");
+  });
+
+  it("summarises mixed entity types", () => {
+    const outcome = evaluateText("mail a@b.co and 10.0.0.1", createMasker());
+    expect(outcome.action).toBe("needs-review");
+    if (outcome.action !== "needs-review") return;
+    expect(summariseDetections(outcome.detections)).toContain("EMAIL");
+    expect(summariseDetections(outcome.detections)).toContain("IPV4");
   });
 });
 

@@ -1,0 +1,91 @@
+import type { EntityType } from "./types";
+
+/** Detector categories exposed in the popup. */
+export type DetectorCategory = "secrets" | "pii" | "iranian";
+
+export interface DetectorToggles {
+  secrets: boolean;
+  pii: boolean;
+  iranian: boolean;
+}
+
+/**
+ * User preferences persisted in `chrome.storage.local`.
+ * Defaults favour protection: everything on, paste interception enabled.
+ */
+export interface ExtensionSettings {
+  enabled: boolean;
+  interceptPaste: boolean;
+  detectors: DetectorToggles;
+  /** Exact original values that must never be masked. */
+  allowlist: string[];
+  /** Exact substrings that must always be treated as sensitive (GENERIC_SECRET). */
+  denylist: string[];
+}
+
+export const DEFAULT_SETTINGS: ExtensionSettings = {
+  enabled: true,
+  interceptPaste: true,
+  detectors: { secrets: true, pii: true, iranian: true },
+  allowlist: [],
+  denylist: [],
+};
+
+const SECRET_TYPES = new Set<EntityType>([
+  "AWS_ACCESS_KEY",
+  "GITHUB_TOKEN",
+  "JWT",
+  "PRIVATE_KEY",
+  "GENERIC_SECRET",
+  "DB_CONNECTION_STRING",
+]);
+
+const PII_TYPES = new Set<EntityType>(["EMAIL", "IPV4", "CREDIT_CARD"]);
+
+const IRANIAN_TYPES = new Set<EntityType>(["IR_NATIONAL_ID", "IR_IBAN", "IR_BANK_CARD"]);
+
+export function categoryFor(type: EntityType): DetectorCategory {
+  if (SECRET_TYPES.has(type)) return "secrets";
+  if (IRANIAN_TYPES.has(type)) return "iranian";
+  return "pii";
+}
+
+export function isCategoryEnabled(settings: ExtensionSettings, type: EntityType): boolean {
+  return settings.detectors[categoryFor(type)];
+}
+
+/** Coerce unknown storage payloads into a full settings object. */
+export function normalizeSettings(raw: unknown): ExtensionSettings {
+  const src = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const detectors = src["detectors"] && typeof src["detectors"] === "object" ? (src["detectors"] as Record<string, unknown>) : {};
+  return {
+    enabled: src["enabled"] === undefined ? DEFAULT_SETTINGS.enabled : Boolean(src["enabled"]),
+    interceptPaste: src["interceptPaste"] === undefined ? DEFAULT_SETTINGS.interceptPaste : Boolean(src["interceptPaste"]),
+    detectors: {
+      secrets: detectors["secrets"] === undefined ? true : Boolean(detectors["secrets"]),
+      pii: detectors["pii"] === undefined ? true : Boolean(detectors["pii"]),
+      iranian: detectors["iranian"] === undefined ? true : Boolean(detectors["iranian"]),
+    },
+    allowlist: Array.isArray(src["allowlist"]) ? src["allowlist"].filter((x): x is string => typeof x === "string") : [],
+    denylist: Array.isArray(src["denylist"]) ? src["denylist"].filter((x): x is string => typeof x === "string") : [],
+  };
+}
+
+export async function loadSettings(): Promise<ExtensionSettings> {
+  if (typeof chrome === "undefined" || !chrome.storage?.local) {
+    return { ...DEFAULT_SETTINGS, detectors: { ...DEFAULT_SETTINGS.detectors } };
+  }
+  const stored = (await chrome.storage.local.get([
+    "enabled",
+    "interceptPaste",
+    "detectors",
+    "allowlist",
+    "denylist",
+  ])) as Record<string, unknown>;
+  return normalizeSettings({ ...DEFAULT_SETTINGS, ...stored });
+}
+
+export async function saveSettings(settings: ExtensionSettings): Promise<void> {
+  if (typeof chrome === "undefined" || !chrome.storage?.local) return;
+  await chrome.storage.local.set(settings);
+}

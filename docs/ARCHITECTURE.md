@@ -8,7 +8,7 @@ This document describes the design of Prompt Aegis and the guarantees it tries t
 
 - Prevent accidental disclosure of secrets and personal data to third-party AI services through their web UIs.
 - Keep the trusted computing base small enough to audit quickly.
-- Keep conversations usable: the model sees placeholders, the user sees the original values.
+- Keep conversations usable: the model sees placeholders, the user sees the original values locally.
 
 **Non-goals**
 
@@ -20,14 +20,14 @@ This document describes the design of Prompt Aegis and the guarantees it tries t
 
 | # | Threat | Mitigation |
 | --- | --- | --- |
-| T1 | User pastes a secret or PII into a chat prompt by mistake | Detector pipeline masks the composer content before submit |
+| T1 | User pastes a secret or PII into a chat prompt by mistake | Paste + submit guards; review bar before send |
 | T2 | The extension itself leaks data (telemetry, remote logging, supply chain) | No network APIs, no host permissions, CSP `connect-src 'none'`, zero runtime dependencies **(enforced)** |
 | T3 | Chat site changes its DOM and the extension silently stops protecting | Fail-closed submit guard: unknown layout or unverifiable rewrite blocks the send |
-| T4 | The chat page's JavaScript reads the token mapping | The mapping lives only in the content script's isolated world; it is never written to the DOM, `window`, storage or messages |
-| T5 | Mapping persists after the session and is recovered from disk | Memory-only; never serialised. Closing or reloading the tab discards it |
-| T6 | Malicious page triggers or spoofs extension behaviour | No `web_accessible_resources`, no `externally_connectable`, no message listeners **(enforced)** |
+| T4 | The chat page's JavaScript reads the token mapping | Mapping lives in the content-script isolated world and `chrome.storage.session` (extension-only). Never written to the page DOM, `window`, or `localStorage` |
+| T5 | Mapping persists after the browser session and is recovered from disk | `chrome.storage.session` is memory-backed and cleared when the browser closes |
+| T6 | Malicious page triggers or spoofs extension behaviour | No `web_accessible_resources`, no `externally_connectable`, no message listeners **(enforced)**; review UI uses closed Shadow DOM |
 | T7 | Over-broad permissions enlarge the blast radius | Only `storage`; content script restricted to three HTTPS origins **(enforced)** |
-| T8 | Regex denial of service from crafted prompts | Detectors use bounded quantifiers and are covered by tests. Fuzzing is on the roadmap |
+| T8 | Regex denial of service from crafted prompts | Detectors use bounded quantifiers and are covered by tests |
 
 Out of scope: a compromised browser profile, other extensions with page access, and keyloggers.
 
@@ -48,46 +48,51 @@ Caveat: content scripts execute in the context of the page's network policy, so 
 text ──► detectors[] ──► Detection[] ──► resolveOverlaps ──► Masker ──► maskedText + mapping
 ```
 
-- A **`Detector`** is a pure object `{ id, entityTypes, detect(text) }` returning `Detection[]` with offsets, type and priority. Detectors never see each other and never mutate state.
-- **Deterministic first.** Where a checksum exists, it is part of detection: Luhn for cards, mod 11 for the Iranian national ID, ISO 7064 mod 97-10 for Sheba. This keeps false positives low and makes behaviour explainable.
-- **Digit normalisation.** Persian (`۰-۹`) and Arabic-Indic (`٠-٩`) digits are normalised one-to-one before validation, so offsets still point into the original text.
-- **Overlap resolution** keeps a non-overlapping subset, preferring higher priority, then the longer span, then the earlier start. Secrets outrank PII, so a JWT inside `token = "…"` is a `JWT`, and `postgres://user:pw@10.0.0.5/db` is one `DB_CONNECTION_STRING`, not an email plus an IP.
-- **Extending:** implement `Detector`, add it to `defaultDetectors`, add tests with valid and invalid samples. Future ML detectors (local ONNX NER) implement the same interface and run at lower priority than deterministic ones.
+- A **`Detector`** is a pure object `{ id, entityTypes, detect(text) }` returning `Detection[]` with offsets, type and priority.
+- **Deterministic first.** Where a checksum exists, it is part of detection: Luhn for cards, mod 11 for the Iranian national ID, ISO 7064 mod 97-10 for Sheba.
+- **Digit normalisation.** Persian (`۰-۹`) and Arabic-Indic (`٠-٩`) digits are normalised one-to-one before validation.
+- **Overlap resolution** keeps a non-overlapping subset, preferring higher priority, then longer span, then earlier start.
+- **Category toggles + allow/deny lists** are applied in the masker from `chrome.storage.local` settings.
+- **Code-aware extras:** `.env` / JSON / YAML style secret assignments; hashes and UUIDs are filtered out of generic secret values.
+- **Extending:** implement `Detector`, add it to `defaultDetectors`, add tests with valid and invalid samples.
 
 ## 5. Reversible token vault
 
 - Placeholders have the form `[TYPE_N]`, for example `[EMAIL_1]`.
-- **Deterministic per session:** the same original value always maps to the same placeholder, so a model can refer to "`[EMAIL_1]`" consistently across turns.
-- **Memory-first:** the vault is a plain in-memory map inside the content script. It is not persisted to `storage`, `localStorage`, IndexedDB or any file, and is dropped on page unload.
-- **Tolerant unmasking:** models sometimes alter formatting. `unmask` matches placeholders case-insensitively, tolerates inner whitespace, `-` or space instead of `_`, markdown-escaped underscores and different bracket styles (`[ ]`, `( )`, `{ }`, `< >`, `【 】`, doubled brackets). It only replaces keys present in the mapping, so ordinary bracketed text is untouched.
-- Restored values are inserted literally (no `$` replacement patterns) and are never re-expanded.
+- **Deterministic per session:** the same original value always maps to the same placeholder.
+- **Session storage:** mappings are kept in memory inside the masker and mirrored to `chrome.storage.session`, keyed by origin + path. Cleared when the browser closes; never written to disk by Chrome.
+- **Preview vs commit:** `preview()` powers the review bar without mutating the vault; `mask()` commits after the user chooses Mask & Send or Edit.
+- **Tolerant unmasking:** models sometimes alter formatting. `unmask` matches placeholders case-insensitively, tolerates inner whitespace, `-` or space instead of `_`, markdown-escaped underscores and different bracket styles.
+- Assistant replies get a local **Reveal / Hide originals** toggle and **Copy Unmasked**. The composer is never modified by the unmasker.
 
 ## 6. Resilient site-adapter layer
 
 All site-specific knowledge is isolated in `src/adapters/`.
 
-- A `SiteAdapter` locates the composer, reads and writes text, recognises the send button and finds assistant replies. It never calls the masker or any network API.
-- Concrete adapters only declare hostnames and **ordered selector lists**, preferring stable hooks (`aria-label`, `data-testid`, `role`) over generated class names.
-- `matches()` requires HTTPS and an exact hostname, so `chatgpt.com.evil.example` does not match **(tested)**.
-- `writeComposerText()` uses the native value setter for `<textarea>` and `execCommand('insertText')` for rich editors, then **reads the value back**. It returns `true` only if the new text is verifiably in place.
+- A `SiteAdapter` locates the composer, reads and writes text, recognises the send button and finds assistant replies.
+- Concrete adapters declare hostnames and **ordered selector lists**, preferring stable hooks (`aria-label`, `data-testid`, `role`).
+- `matches()` requires HTTPS and an exact hostname **(tested)**.
+- `writeComposerText()` uses the native value setter for `<textarea>`, and selection + `execCommand('insertText')` / `InputEvent` for contenteditable / ProseMirror / Quill, then **reads the value back**. Returns `true` only if verified.
 
 ### Fail-closed behaviour
 
-`evaluateSubmit()` in `src/content/guard.ts` encodes the rules and is unit tested without a DOM:
+`evaluateSubmit()` / `evaluateText()` encode the rules and are unit tested:
 
 | Situation | Outcome |
 | --- | --- |
 | Composer cannot be found | **Blocked** |
 | Composer cannot be read | **Blocked** |
 | No sensitive content | Allowed |
-| Sensitive content, masked text verified in place | Submit cancelled once so the user can review the masked prompt, then sent on the next attempt |
-| Sensitive content, rewrite cannot be verified | **Blocked** |
+| Sensitive content | **needs-review** (review bar; never auto-sends raw text) |
+| User chooses Mask & Send / Edit, rewrite verified | Proceed / leave masked text for editing |
+| Rewrite cannot be verified | **Blocked** |
+| User confirms Send Anyway | One-shot bypass |
 
-If the composer is missing from the page, the content script treats any focused editable element as the composer, so a layout change cannot silently disable protection.
+Paste interception (default on) uses the same review path.
 
 ## 7. Known gaps
 
-- Selectors are unverified against the live sites in this scaffold.
-- Only submit-time masking exists. Paste interception, file and image handling are planned.
-- Only text nodes in assistant replies are unmasked; code blocks rendered by syntax highlighters that split text into many nodes may not restore multi-token values.
+- Chat UIs change; selectors may need updates. Fail-closed remains the safety net.
+- File and image handling are planned.
 - Free-form entities (names, addresses) need the planned local NER detector.
+- Syntax-highlighted replies split across many text nodes may need more than one reveal pass for multi-token values.

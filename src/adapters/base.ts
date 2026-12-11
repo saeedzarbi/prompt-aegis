@@ -43,21 +43,15 @@ export abstract class BaseAdapter implements SiteAdapter {
     try {
       composer.focus();
       if (isTextControl(composer)) {
-        const proto = composer instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-        // Use the native setter so frameworks such as React observe the change.
-        Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(composer, text);
-        composer.dispatchEvent(new Event("input", { bubbles: true }));
+        writeTextControl(composer, text);
       } else {
-        const selection = composer.ownerDocument.getSelection();
-        selection?.selectAllChildren(composer);
-        // `insertText` goes through the editor's own input pipeline (ProseMirror, Quill, …).
-        composer.ownerDocument.execCommand("insertText", false, text);
+        writeRichEditor(composer, text);
       }
     } catch {
       return false;
     }
     // Fail closed: only report success if the new text is verifiably in place.
-    return normalizeNewlines(this.readComposerText(composer)).trim() === normalizeNewlines(text).trim();
+    return textsMatch(this.readComposerText(composer), text);
   }
 
   isSendButton(target: EventTarget | null): boolean {
@@ -75,11 +69,111 @@ export abstract class BaseAdapter implements SiteAdapter {
 
   protected firstVisible(root: ParentNode, selectors: readonly string[]): HTMLElement | null {
     for (const selector of selectors) {
-      const el = root.querySelector<HTMLElement>(selector);
-      if (el) return el;
+      for (const el of root.querySelectorAll<HTMLElement>(selector)) {
+        if (isUsableComposer(el)) return el;
+      }
     }
     return null;
   }
+}
+
+function isUsableComposer(el: HTMLElement): boolean {
+  if (el.getAttribute("aria-hidden") === "true") return false;
+  if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+    return !el.disabled && !el.readOnly;
+  }
+  return el.isContentEditable;
+}
+
+function writeTextControl(composer: HTMLTextAreaElement | HTMLInputElement, text: string): void {
+  const proto = composer instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  // Use the native setter so frameworks such as React observe the change.
+  Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(composer, text);
+  composer.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true, inputType: "insertReplacementText", data: text }));
+  composer.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+/**
+ * Replace contenteditable / ProseMirror / Quill contents through the editor input
+ * pipeline so framework state stays in sync. Strategies are tried until verification
+ * would pass; the caller still re-reads and fail-closes if none stick.
+ */
+function writeRichEditor(composer: HTMLElement, text: string): void {
+  const doc = composer.ownerDocument;
+  composer.focus();
+
+  if (tryInsertText(doc, composer, text)) return;
+  if (tryRangeReplace(doc, composer, text)) return;
+
+  // Last resort: direct DOM write + synthetic InputEvent. Framework editors may
+  // ignore this; verification then fails and the guard blocks (fail-closed).
+  // Prefer plain text nodes so `innerText` / `textContent` round-trip cleanly
+  // in both browsers and jsdom/happy-dom test environments.
+  composer.textContent = "";
+  const lines = text.split("\n");
+  lines.forEach((line, index) => {
+    composer.append(doc.createTextNode(line));
+    if (index < lines.length - 1) composer.append(doc.createElement("br"));
+  });
+  composer.dispatchEvent(
+    new InputEvent("input", {
+      bubbles: true,
+      cancelable: true,
+      inputType: "insertReplacementText",
+      data: text,
+    }),
+  );
+}
+
+function tryInsertText(doc: Document, composer: HTMLElement, text: string): boolean {
+  if (typeof doc.execCommand !== "function") return false;
+  try {
+    const selection = doc.getSelection();
+    if (!selection) return false;
+    selection.selectAllChildren(composer);
+    const ok = doc.execCommand("insertText", false, text);
+    return Boolean(ok) && textsMatch(readElementText(composer), text);
+  } catch {
+    return false;
+  }
+}
+
+function tryRangeReplace(doc: Document, composer: HTMLElement, text: string): boolean {
+  if (typeof doc.execCommand !== "function") return false;
+  try {
+    const selection = doc.getSelection();
+    if (!selection) return false;
+    const range = doc.createRange();
+    range.selectNodeContents(composer);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    doc.execCommand("delete", false);
+    const ok = doc.execCommand("insertText", false, text);
+    if (ok && textsMatch(readElementText(composer), text)) return true;
+
+    // Quill / some Lexical builds respond better to beforeinput+input with a selection.
+    selection.selectAllChildren(composer);
+    composer.dispatchEvent(
+      new InputEvent("beforeinput", {
+        bubbles: true,
+        cancelable: true,
+        inputType: "insertFromPaste",
+        data: text,
+      }),
+    );
+    return Boolean(doc.execCommand("insertText", false, text)) && textsMatch(readElementText(composer), text);
+  } catch {
+    return false;
+  }
+}
+
+function readElementText(composer: HTMLElement): string {
+  if (composer instanceof HTMLTextAreaElement || composer instanceof HTMLInputElement) return composer.value;
+  return composer.innerText ?? composer.textContent ?? "";
+}
+
+export function textsMatch(actual: string, expected: string): boolean {
+  return normalizeNewlines(actual).trim() === normalizeNewlines(expected).trim();
 }
 
 function normalizeNewlines(value: string): string {

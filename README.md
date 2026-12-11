@@ -3,11 +3,11 @@
 [![CI](https://github.com/saeedzarbi/prompt-aegis/actions/workflows/ci.yml/badge.svg)](https://github.com/saeedzarbi/prompt-aegis/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4)
-![Status](https://img.shields.io/badge/status-early%20scaffold-orange)
+![Status](https://img.shields.io/badge/status-v1.0-brightgreen)
 
 **A local-only, auditable browser extension that masks secrets and personal data before they reach AI chat interfaces** such as ChatGPT, Claude and Gemini, and restores them in the replies so the conversation still reads naturally.
 
-> **Status: early scaffold (v0.1).** The detection and masking engine is implemented and tested. The site adapters are starter implementations that have **not** yet been verified against the live sites, so treat this as a developer preview, not a finished security product.
+> **Status: v1.0.** Paste + submit interception, Shadow DOM review bar, session vault, reversible reply unmasking, detector toggles and allow/deny lists are implemented. Site UIs change often — when selectors break, the extension **fails closed** (blocks send) rather than leaking.
 
 ## Why
 
@@ -30,26 +30,28 @@ Prompt Aegis aims to be one small, readable codebase that covers code and secret
 | **Fail-closed** | If the page layout is not recognised or the masked text cannot be verifiably written back, the send is blocked rather than letting raw text through. |
 | **Least privilege** | Only the `storage` permission, and only three HTTPS origins. |
 
-## Features and roadmap
+## Features (v1.0)
 
 | | Capability | Status |
 | --- | --- | --- |
-| 🔑 | **Secrets:** AWS access keys, GitHub tokens (`ghp_`, `gho_`, `github_pat_`, …), JWTs, PEM private keys, generic `api_key` / `token` / `password` assignments and `Bearer` tokens, database connection strings | ✅ Implemented |
-| 👤 | **PII:** email addresses, IPv4 addresses, credit cards (Luhn) | ✅ Implemented |
-| 🇮🇷 | **Iranian identifiers with real checksums:** national ID (mod 11), Sheba / IBAN (ISO 7064 mod 97-10), bank card numbers (Luhn + issuer BIN). Latin, Persian (۰-۹) and Arabic-Indic (٠-٩) digits | ✅ Implemented |
-| ♻️ | **Reversible unmasking:** session-scoped, memory-only mapping; restores placeholders even if the model changes the brackets, case or spacing | ✅ Implemented |
-| 🧱 | **Fail-closed submit guard** with starter ChatGPT, Claude and Gemini adapters | 🟡 Starter (selectors need live verification) |
-| 📋 | Paste-time masking and per-item allow / ignore controls | 🔜 Planned |
-| 🧠 | Optional local ONNX named-entity recognition (names, addresses, organisations), opt-in, model bundled with the extension | 🔜 Planned |
-| 📄 | PDF and image redaction before upload (local OCR) | 🔜 Planned |
-| 🌐 | Firefox build, more sites (Copilot, Perplexity, …) | 🔜 Planned |
+| 🔑 | **Secrets:** AWS access keys, GitHub tokens, JWTs, PEM private keys, generic `api_key` / `token` / `password` assignments, Bearer tokens, database URLs, `.env` / JSON / YAML style assignments | ✅ |
+| 👤 | **PII:** email addresses, IPv4 addresses, credit cards (Luhn) | ✅ |
+| 🇮🇷 | **Iranian identifiers with checksums:** national ID, Sheba / IBAN, bank cards (Luhn + BIN). Latin, Persian and Arabic-Indic digits | ✅ |
+| 📋 | **Paste interception** (toggle in popup, on by default) and **submit guard** (Enter / Send) | ✅ |
+| 🛡️ | **Pre-send Review Bar** (Shadow DOM): entity counts, masked preview, Mask & Send / Edit / Send Anyway (once) | ✅ |
+| ♻️ | **Reversible unmasking** via `chrome.storage.session` vault + Reveal / Hide / Copy Unmasked on replies | ✅ |
+| 🎛️ | **Popup:** enable switch, site status, detector categories, paste toggle, allow/deny lists, session counter, Clear Session Vault | ✅ |
+| 🧱 | **Fail-closed** rewrite verification on ChatGPT, Claude and Gemini adapters | ✅ |
+| 🧠 | Optional local ONNX NER | 🔜 Planned |
+| 📄 | PDF / image redaction | 🔜 Planned |
+| 🌐 | Firefox build, more sites | 🔜 Planned |
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    U([User types a prompt]) --> G{Submit guard<br/>Enter / Send button}
-    G -->|composer not found| B[/Block send + notice/]
+    U([User types or pastes]) --> G{Paste / Submit guard}
+    G -->|composer not found| B[/Block + review banner/]
     G --> D[Detector pipeline]
     subgraph core [Pure core: no DOM, no I/O]
       D --> S[Secrets]
@@ -57,15 +59,15 @@ flowchart LR
       S --> R[Overlap resolver]
       P --> R
       R --> M[Masker]
-      M <--> V[(Token vault<br/>session memory only)]
+      M <--> V[(Session vault<br/>chrome.storage.session)]
     end
-    M -->|write back + verify| A[Site adapter]
+    M -->|review bar| UI[Mask & Send / Edit / Send Anyway]
+    UI -->|write back + verify| A[Site adapter]
     A -->|write failed| B
-    A -->|masked text| UI[Composer: user reviews and sends]
-    UI --> AI[[AI chat site]]
-    AI -->|reply with placeholders| O[Response observer]
+    A -->|masked text| Chat[Composer]
+    Chat --> AI[[AI chat site]]
+    AI -->|reply with placeholders| O[Unmasker]
     O --> V
-    V -->|unmask| O
 ```
 
 Details, threat model and design decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -78,11 +80,10 @@ You type:    Why does postgres://admin:s3cret@10.0.0.5:5432/app refuse my login?
 Site sees:   Why does [DB_CONNECTION_STRING_1] refuse my login?
              Contact: [EMAIL_1], کد ملی [IR_NATIONAL_ID_1]
 Reply shows: ... check the credentials in postgres://admin:s3cret@10.0.0.5:5432/app ...
+             (via Reveal originals — local only)
 ```
 
-The first Enter masks the prompt in place so you can review it; a second Enter sends it.
-
-## Development
+## Load unpacked in Chrome (manual test)
 
 Requires Node.js 22.12 or newer.
 
@@ -91,19 +92,44 @@ git clone https://github.com/saeedzarbi/prompt-aegis.git
 cd prompt-aegis
 npm install
 npm run check      # typecheck + tests
-npm run build      # bundles the extension into ./dist
+npm run build      # bundles into ./dist
 ```
 
-Load it in Chrome or any Chromium browser: open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select the `dist/` folder.
+1. Open `chrome://extensions`
+2. Enable **Developer mode**
+3. Click **Load unpacked** and select the `dist/` folder
+4. Pin **Prompt Aegis** and confirm the popup shows protection **On**
+5. Open each site and try the checklist below
+
+### Manual verification checklist
+
+| Step | ChatGPT | Claude | Gemini |
+| --- | --- | --- | --- |
+| Paste `mail test@example.com` into the composer | Review bar appears | same | same |
+| Choose **Mask & Send** | Composer shows `[EMAIL_1]`, message sends | same | same |
+| Paste a secret and choose **Edit** | Masked text stays for editing | same | same |
+| **Send Anyway** asks for confirmation, then sends once | yes | yes | yes |
+| Force a bad rewrite (DevTools: break composer) | Send blocked banner | same | same |
+| Reply containing `[EMAIL_1]` | Reveal / Hide / Copy Unmasked | same | same |
+| Popup → Clear Session Vault | Counter resets; reveals stop until new masks | same | same |
+
+## Development
+
+```bash
+npm run typecheck
+npm test
+npm run build
+```
 
 ### Project layout
 
 ```text
-src/core/           pure TypeScript engine: types, checksums, detectors, masker
-src/adapters/       one small class per chat site (selectors only)
-src/content/        content script and the testable fail-closed guard
-src/popup/          minimal popup (on/off switch)
-tests/              unit tests, including security-invariant tests for the manifest and zero-network rule
+src/core/           pure TypeScript engine: types, checksums, detectors, masker, settings
+src/adapters/       one small class per chat site (selectors + editor write path)
+src/content/        content script, guard, session vault, review bar, unmasker
+src/popup/          settings UI
+assets/icons/       SVG + PNG toolbar icons
+tests/              unit + happy-dom integration + security invariants
 docs/ARCHITECTURE.md
 ```
 
@@ -121,12 +147,10 @@ masker.unmask("Sure, I'll write to [email_1].");
 
 ## Limitations
 
-Be clear about what this does not do yet:
-
-- Detection is deterministic pattern matching with checksums. It will not recognise free-form names, addresses or company secrets without a recognisable shape.
-- Masking happens at submit time on the text in the composer. File uploads, images and pasted attachments are not inspected yet.
-- Selectors for the three sites are starter implementations and chat UIs change often. When they break, the extension fails closed by blocking the send.
-- A 10-digit number that happens to satisfy the national ID checksum will be masked (roughly 1 in 11 random 10-digit numbers pass), which errs on the side of privacy.
+- Detection is deterministic pattern matching with checksums. It will not recognise free-form names or addresses without a recognisable shape.
+- File uploads, images and attachments are not inspected yet.
+- Chat UIs change often. When selectors break, the extension fails closed.
+- A 10-digit number that happens to satisfy the national ID checksum will be masked (~1 in 11 random 10-digit numbers).
 
 ## Security
 

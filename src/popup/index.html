@@ -6,13 +6,62 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <h1>Prompt Aegis</h1>
+    <header class="header">
+      <img class="logo" src="icons/icon48.png" width="28" height="28" alt="" />
+      <div>
+        <h1>Prompt Aegis</h1>
+        <p id="site-status" class="badge badge-unknown">Checking site…</p>
+      </div>
+    </header>
+
     <label class="row">
       <input id="enabled" type="checkbox" checked />
-      <span>Mask secrets and PII before sending</span>
+      <span>Enable protection</span>
     </label>
+
+    <label class="row">
+      <input id="intercept-paste" type="checkbox" checked />
+      <span>Intercept paste</span>
+    </label>
+
+    <section class="section">
+      <h2>Detectors</h2>
+      <label class="row">
+        <input id="det-secrets" type="checkbox" checked />
+        <span>Secrets &amp; credentials</span>
+      </label>
+      <label class="row">
+        <input id="det-pii" type="checkbox" checked />
+        <span>General PII</span>
+      </label>
+      <label class="row">
+        <input id="det-iranian" type="checkbox" checked />
+        <span>Iranian IDs &amp; cards</span>
+      </label>
+    </section>
+
+    <section class="section">
+      <h2>Allowlist</h2>
+      <p class="hint">Exact values that must never be masked (one per line).</p>
+      <textarea id="allowlist" rows="3" spellcheck="false" placeholder="test@example.com"></textarea>
+    </section>
+
+    <section class="section">
+      <h2>Denylist</h2>
+      <p class="hint">Exact values that must always be masked (one per line).</p>
+      <textarea id="denylist" rows="3" spellcheck="false" placeholder="my-internal-token"></textarea>
+    </section>
+
+    <section class="section session">
+      <div class="session-row">
+        <span>Session masked items</span>
+        <strong id="vault-count">0</strong>
+      </div>
+      <button id="clear-vault" type="button" class="danger">Clear Session Vault</button>
+    </section>
+
     <p class="note">
-      100% local. No telemetry. This extension makes no network requests and cannot reach the internet.
+      100% local. Zero telemetry. No network access from the extension.
     </p>
     <script src="popup.js"></script>
   </body>
