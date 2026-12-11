@@ -1,0 +1,10 @@
+{
+  "extName": {
+    "message": "Prompt Aegis",
+    "description": "Extension name shown in the browser toolbar and store listing."
+  },
+  "extDescription": {
+    "message": "Local-only masking of secrets and PII (including Iranian IDs and text file attachments) before they reach AI chat interfaces. No telemetry, no network access.",
+    "description": "Short store / management-page description."
+  }
+}

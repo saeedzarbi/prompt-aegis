@@ -5,6 +5,13 @@ import { envSecretDetector, looksLikeHash, looksLikeUuid } from "../src/core/det
 import { fixtures } from "./helpers";
 
 describe("settings-aware masking", () => {
+  it("defaults language to auto and accepts fa/en", () => {
+    expect(normalizeSettings({}).language).toBe("auto");
+    expect(normalizeSettings({ language: "fa" }).language).toBe("fa");
+    expect(normalizeSettings({ language: "en" }).language).toBe("en");
+    expect(normalizeSettings({ language: "de" }).language).toBe("auto");
+  });
+
   it("respects category toggles", () => {
     const settings = normalizeSettings({
       ...DEFAULT_SETTINGS,

@@ -1,8 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "Prompt Aegis",
-  "version": "1.1.0",
-  "description": "Local-only masking of secrets and PII (including text file attachments) before they reach AI chat interfaces. No telemetry, no network access.",
+  "name": "__MSG_extName__",
+  "version": "1.2.0",
+  "default_locale": "en",
+  "description": "__MSG_extDescription__",
+  "author": "Saeed Zarbi — Ramona Sepehr (ramonasep.ir)",
+  "homepage_url": "https://ramonasep.ir",
   "minimum_chrome_version": "110",
   "permissions": ["storage"],
   "background": {
@@ -27,7 +30,7 @@
     }
   ],
   "action": {
-    "default_title": "Prompt Aegis",
+    "default_title": "__MSG_extName__",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

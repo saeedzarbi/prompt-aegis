@@ -3,11 +3,14 @@
 [![CI](https://github.com/saeedzarbi/prompt-aegis/actions/workflows/ci.yml/badge.svg)](https://github.com/saeedzarbi/prompt-aegis/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4)
-![Status](https://img.shields.io/badge/status-v1.1-brightgreen)
+![Status](https://img.shields.io/badge/status-v1.2-brightgreen)
+![Firefox](https://img.shields.io/badge/Firefox-MV3-orange)
 
 **A local-only, auditable browser extension that masks secrets and personal data before they reach AI chat interfaces** such as ChatGPT, Claude and Gemini, and restores them in the replies so the conversation still reads naturally.
 
-> **Status: v1.1.** Paste + submit interception, **local text-file attachment redaction** (picker / drop / paste), Shadow DOM review bar, session vault, reversible reply unmasking, detector toggles and allow/deny lists. Site UIs change often — when selectors break, the extension **fails closed** rather than leaking.
+> **Status: v1.2.** Paste + submit interception, **local text-file attachment redaction**, bilingual **fa/en RTL UI**, enhanced Iranian detectors (phone, postal, Persian secret labels), Chrome/Edge/Firefox packaging. Site UIs change often — when selectors break, the extension **fails closed** rather than leaking.
+
+Built by [Saeed Zarbi](https://github.com/saeedzarbi) · [Ramona Sepehr](https://ramonasep.ir).
 
 ## Why
 
@@ -30,22 +33,24 @@ Prompt Aegis aims to be one small, readable codebase that covers code and secret
 | **Fail-closed** | If the page layout is not recognised or the masked text cannot be verifiably written back, the send is blocked rather than letting raw text through. |
 | **Least privilege** | Only the `storage` permission, and only three HTTPS origins. |
 
-## Features (v1.1)
+## Features (v1.2)
 
 | | Capability | Status |
 | --- | --- | --- |
-| 🔑 | **Secrets:** AWS access keys, GitHub tokens, JWTs, PEM private keys, generic `api_key` / `token` / `password` assignments, Bearer tokens, database URLs, `.env` / JSON / YAML style assignments | ✅ |
+| 🔑 | **Secrets:** AWS access keys, GitHub tokens, JWTs, PEM private keys, generic `api_key` / `token` / `password` assignments, Persian labels (`رمز عبور`, `توکن`, …), Bearer tokens, database URLs, `.env` / JSON / YAML style assignments | ✅ |
 | 👤 | **PII:** email addresses, IPv4 addresses, credit cards (Luhn) | ✅ |
-| 🇮🇷 | **Iranian identifiers with checksums:** national ID, Sheba / IBAN, bank cards (Luhn + BIN). Latin, Persian and Arabic-Indic digits | ✅ |
+| 🇮🇷 | **Iranian identifiers:** national ID, Sheba / IBAN (spaced/dashed), bank cards (Luhn + BIN), mobile/landline phones, context-gated postal codes. Latin, Persian and Arabic-Indic digits | ✅ |
+| 🌐 | **Bilingual UI (fa/en)** with full RTL, Auto language mode, and store `_locales` | ✅ |
+| 📦 | **Chrome / Edge / Firefox MV3** packaging (`npm run build`, `build:firefox`, `zip:chrome`, `zip:firefox`) | ✅ |
 | 📋 | **Paste interception** (toggle in popup, on by default) and **submit guard** (Enter / Send) | ✅ |
 | 📎 | **Text file attachment redaction** (file picker / drop / clipboard file): `.env`, logs, JSON/YAML, source files; images passthrough; oversized / `.p12`/`.kdbx` warned | ✅ |
 | 🛡️ | **Pre-send Review Bar** (Shadow DOM): Mask & Send / Edit / Send Anyway, plus Mask & Attach / Attach Anyway for files | ✅ |
 | ♻️ | **Reversible unmasking** via `chrome.storage.session` vault + Reveal / Hide / Copy Unmasked on replies | ✅ |
-| 🎛️ | **Popup:** enable, paste, file scan, detectors, allow/deny lists, session counter, Clear Session Vault | ✅ |
+| 🎛️ | **Popup:** enable, paste, file scan, language, detectors, allow/deny lists, session counter, Clear Session Vault | ✅ |
 | 🧱 | **Fail-closed** rewrite verification on ChatGPT, Claude and Gemini adapters | ✅ |
 | 🧠 | Optional local ONNX NER | 🔜 Planned |
 | 📄 | PDF / image OCR redaction | 🔜 Planned |
-| 🌐 | Firefox build, more sites | 🔜 Planned |
+| ➕ | More AI chat sites | 🔜 Planned |
 
 ## How it works
 
@@ -119,19 +124,27 @@ npm run build      # bundles into ./dist
 ```bash
 npm run typecheck
 npm test
-npm run build
+npm run build            # Chrome / Edge → ./dist
+npm run build:firefox    # Firefox MV3 → ./dist-firefox
+npm run zip:chrome       # release/prompt-aegis-v1.2.0-chrome-edge.zip
+npm run zip:firefox      # release/prompt-aegis-v1.2.0-firefox.zip
 ```
+
+Privacy policy: [PRIVACY.md](PRIVACY.md). Store listing copy: [docs/STORE_LISTING.md](docs/STORE_LISTING.md).
 
 ### Project layout
 
 ```text
-src/core/           pure TypeScript engine: types, checksums, detectors, masker, settings
+src/core/           pure TypeScript engine: types, checksums, detectors, masker, settings, i18n
 src/adapters/       one small class per chat site (selectors + editor write path)
 src/content/        content script, guard, session vault, review bar, unmasker
-src/popup/          settings UI
-assets/icons/       SVG + PNG toolbar icons
+src/popup/          settings UI (bilingual RTL)
+_locales/           Chrome/Firefox extension locale messages (en, fa)
+scripts/            build + zip packaging (no runtime deps)
 tests/              unit + happy-dom integration + security invariants
 docs/ARCHITECTURE.md
+docs/STORE_LISTING.md
+PRIVACY.md
 ```
 
 ### Using the engine directly
@@ -149,7 +162,7 @@ masker.unmask("Sure, I'll write to [email_1].");
 ## Limitations
 
 - Detection is deterministic pattern matching with checksums. It will not recognise free-form names or addresses without a recognisable shape.
-- File uploads, images and attachments are not inspected yet.
+- Binary / image attachments are not OCR’d; only text-like files are scanned.
 - Chat UIs change often. When selectors break, the extension fails closed.
 - A 10-digit number that happens to satisfy the national ID checksum will be masked (~1 in 11 random 10-digit numbers).
 
@@ -163,4 +176,4 @@ Contributions are welcome, especially detectors for other countries and selector
 
 ## License
 
-[MIT](LICENSE) © 2026 Saeed Zarbi
+[MIT](LICENSE) © 2026 Saeed Zarbi · [Ramona Sepehr](https://ramonasep.ir)

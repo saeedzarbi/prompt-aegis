@@ -73,8 +73,8 @@ describe("evaluateText / summariseDetections", () => {
     const outcome = evaluateText("mail a@b.co and 10.0.0.1", createMasker());
     expect(outcome.action).toBe("needs-review");
     if (outcome.action !== "needs-review") return;
-    expect(summariseDetections(outcome.detections)).toContain("EMAIL");
-    expect(summariseDetections(outcome.detections)).toContain("IPV4");
+    expect(summariseDetections(outcome.detections)).toContain("Email");
+    expect(summariseDetections(outcome.detections)).toContain("IPv4");
   });
 });
 

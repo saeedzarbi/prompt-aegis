@@ -65,11 +65,35 @@ export const privateKeyDetector = regexDetector({
 const GENERIC_SECRET_PATTERN =
   /\b[\w.-]*(?:api[_-]?key|apikey|secret|token|passw(?:or)?d|pwd|private[_-]?key)[\w.-]*["']?\s*[:=]\s*(?:(["'`])((?:(?!\1)\S){8,})\1|([A-Za-z0-9_\-+/=.~!@#$%^&*]{8,})(?![\w(]))|\bBearer\s+([A-Za-z0-9_\-.=]{20,})/gid;
 
+/**
+ * Persian secret labels: `رمز عبور`, `رمز`, `گذرواژه`, `پسورد`, `توکن`, `کلید API`,
+ * `سیکرت`, `کد پرسنلی` followed by `:`, `=` or whitespace, then a credential-like value.
+ *   group 1: opening quote, group 2: quoted value, group 3: bare value
+ */
+const PERSIAN_SECRET_LABEL =
+  "(?:رمز\\s*عبور|گذرواژه|پسورد|توکن|کلید\\s*API|سیکرت|کد\\s*پرسنلی|رمز)";
+const PERSIAN_SECRET_PATTERN = new RegExp(
+  `${PERSIAN_SECRET_LABEL}\\s*[:=]?\\s*(?:([\"'\`])((?:(?!\\1)[^\\s]){6,})\\1|([^\\s:：=،,]{6,}))`,
+  "gid",
+);
+
+const PERSIAN_PROSE_STOP =
+  /^(?:است|هست|نیست|بود|شود|میشود|می‌شود|کنید|کنم|کرد|شده|این|آن|برای|با|از|به|که|را|و|یا)(?:[.!?…]|$)/;
+
+function looksLikePersianSecretValue(value: string, quoted: boolean): boolean {
+  if (!looksLikeSecretValue(value, quoted)) return false;
+  if (PERSIAN_PROSE_STOP.test(value)) return false;
+  // Bare Persian prose words (no digits / Latin / symbols) are almost never credentials.
+  if (!quoted && /^[\u0600-\u06FF\u200c]+$/.test(value) && value.length < 12) return false;
+  return true;
+}
+
 export const genericSecretDetector: Detector = {
   id: "secrets.generic-assignment",
   entityTypes: ["GENERIC_SECRET"],
   detect(text) {
     const found: Detection[] = [];
+
     for (const m of text.matchAll(new RegExp(GENERIC_SECRET_PATTERN.source, GENERIC_SECRET_PATTERN.flags))) {
       const quotedSpan = m.indices?.[2];
       const bareSpan = m.indices?.[3];
@@ -89,6 +113,26 @@ export const genericSecretDetector: Detector = {
         priority: SECRET_PRIORITY.GENERIC_SECRET,
       });
     }
+
+    for (const m of text.matchAll(new RegExp(PERSIAN_SECRET_PATTERN.source, PERSIAN_SECRET_PATTERN.flags))) {
+      const quotedSpan = m.indices?.[2];
+      const bareSpan = m.indices?.[3];
+      const span = quotedSpan ?? bareSpan;
+      if (!span) continue;
+      let value = text.slice(span[0], span[1]).replace(/[.,;:!?،؛]+$/u, "");
+      if (!value || ALREADY_MASKED.test(value)) continue;
+      if (!looksLikePersianSecretValue(value, quotedSpan !== undefined)) continue;
+      const end = span[0] + value.length;
+      found.push({
+        type: "GENERIC_SECRET",
+        start: span[0],
+        end,
+        value,
+        detectorId: "secrets.generic-assignment",
+        priority: SECRET_PRIORITY.GENERIC_SECRET,
+      });
+    }
+
     return found;
   },
 };

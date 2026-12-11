@@ -1,3 +1,4 @@
+import { isRtl, t, type ResolvedLanguage } from "../core/i18n";
 import { textContainsMappedPlaceholder, unmask } from "../core/masker";
 import type { Mapping, SiteAdapter } from "../core/types";
 import { REVIEW_BAR_CSS } from "./ui/review-bar-styles";
@@ -8,6 +9,7 @@ const MARK_ATTR = "data-aegis-unmask";
 export interface UnmaskerController {
   setMapping(mapping: Mapping): void;
   setEnabled(enabled: boolean): void;
+  setLanguage(lang: ResolvedLanguage): void;
   scan(): void;
   destroy(): void;
   /** Present when constructed with `shadowMode: "open"` (tests). */
@@ -16,6 +18,7 @@ export interface UnmaskerController {
 
 export interface UnmaskerOptions {
   shadowMode?: "open" | "closed";
+  language?: ResolvedLanguage;
 }
 
 /**
@@ -28,6 +31,7 @@ export function createUnmasker(adapter: SiteAdapter, options: UnmaskerOptions = 
   let mapping: Mapping = Object.create(null) as Mapping;
   let enabled = true;
   let revealed = false;
+  let language: ResolvedLanguage = options.language ?? "en";
   const maskedSnapshots = new WeakMap<Text, string>();
   const unmaskedSnapshots = new WeakMap<Text, string>();
 
@@ -41,26 +45,26 @@ export function createUnmasker(adapter: SiteAdapter, options: UnmaskerOptions = 
   bar.className = "aegis-unmask-bar";
   bar.hidden = true;
   bar.setAttribute("hidden", "");
-  bar.dir = "auto";
+  applyBarDir();
 
   const revealBtn = document.createElement("button");
   revealBtn.type = "button";
   revealBtn.className = "aegis-btn";
   revealBtn.dataset.action = "reveal";
-  revealBtn.textContent = "Reveal originals";
+  revealBtn.textContent = t("revealOriginals", language);
   revealBtn.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
     revealed = !revealed;
     applyRevealState();
-    revealBtn.textContent = revealed ? "Hide originals" : "Reveal originals";
+    revealBtn.textContent = revealed ? t("hideOriginals", language) : t("revealOriginals", language);
   });
 
   const copyBtn = document.createElement("button");
   copyBtn.type = "button";
   copyBtn.className = "aegis-btn";
   copyBtn.dataset.action = "copy";
-  copyBtn.textContent = "Copy Unmasked";
+  copyBtn.textContent = t("copyUnmasked", language);
   copyBtn.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -81,6 +85,17 @@ export function createUnmasker(adapter: SiteAdapter, options: UnmaskerOptions = 
   });
   observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
 
+  function applyBarDir(): void {
+    bar.dir = isRtl(language) ? "rtl" : "ltr";
+    bar.lang = language;
+  }
+
+  function refreshLabels(): void {
+    revealBtn.textContent = revealed ? t("hideOriginals", language) : t("revealOriginals", language);
+    copyBtn.textContent = t("copyUnmasked", language);
+    applyBarDir();
+  }
+
   function setMapping(next: Mapping): void {
     mapping = next;
     scan();
@@ -95,6 +110,11 @@ export function createUnmasker(adapter: SiteAdapter, options: UnmaskerOptions = 
     } else {
       scan();
     }
+  }
+
+  function setLanguage(lang: ResolvedLanguage): void {
+    language = lang;
+    refreshLabels();
   }
 
   function setBarVisible(visible: boolean): void {
@@ -150,7 +170,7 @@ export function createUnmasker(adapter: SiteAdapter, options: UnmaskerOptions = 
     setBarVisible(foundInReply);
     if (!foundInReply) {
       revealed = false;
-      revealBtn.textContent = "Reveal originals";
+      revealBtn.textContent = t("revealOriginals", language);
     }
   }
 
@@ -194,14 +214,14 @@ export function createUnmasker(adapter: SiteAdapter, options: UnmaskerOptions = 
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
-      copyBtn.textContent = "Copied";
+      copyBtn.textContent = t("copied", language);
       setTimeout(() => {
-        copyBtn.textContent = "Copy Unmasked";
+        copyBtn.textContent = t("copyUnmasked", language);
       }, 1500);
     } catch {
-      copyBtn.textContent = "Copy failed";
+      copyBtn.textContent = t("copyFailed", language);
       setTimeout(() => {
-        copyBtn.textContent = "Copy Unmasked";
+        copyBtn.textContent = t("copyUnmasked", language);
       }, 1500);
     }
   }
@@ -215,6 +235,7 @@ export function createUnmasker(adapter: SiteAdapter, options: UnmaskerOptions = 
   return {
     setMapping,
     setEnabled,
+    setLanguage,
     scan,
     destroy,
     get shadowRoot() {

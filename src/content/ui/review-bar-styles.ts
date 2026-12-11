@@ -2,7 +2,7 @@
 export const REVIEW_BAR_CSS = /* css */ `
 :host {
   all: initial;
-  font-family: "Segoe UI", "Tahoma", "Noto Sans", "Noto Sans Arabic", sans-serif;
+  font-family: "Vazirmatn", "IRANSans", "Tahoma", "Segoe UI", system-ui, sans-serif;
   color: #0f172a;
   direction: inherit;
 }

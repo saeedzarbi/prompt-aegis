@@ -122,8 +122,9 @@ describe("Shadow DOM review bar", () => {
 
     const shadow = bar.shadowRoot!;
     expect(shadow.querySelector(".aegis-preview")?.textContent).toContain("[EMAIL_1]");
-    expect(shadow.querySelector(".aegis-summary")?.textContent).toMatch(/EMAIL|IR_NATIONAL_ID|Secrets/i);
-    expect(shadow.querySelector(".aegis-panel")?.getAttribute("dir")).toBe("auto");
+    expect(shadow.querySelector(".aegis-summary")?.textContent).toMatch(/Email|National ID|کد ملی/i);
+    expect(shadow.querySelector(".aegis-panel")?.getAttribute("dir")).toBe("ltr");
+    expect(shadow.querySelector(".aegis-preview")?.getAttribute("dir")).toBe("auto");
 
     shadow.querySelectorAll("button").forEach((btn) => {
       if (btn.textContent === "Mask & Send") btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));

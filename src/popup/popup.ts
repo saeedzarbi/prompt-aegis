@@ -1,9 +1,11 @@
+import { isRtl, resolveLanguage, t, type MessageKey, type ResolvedLanguage } from "../core/i18n";
 import {
   DEFAULT_SETTINGS,
   loadSettings,
   normalizeSettings,
   saveSettings,
   type ExtensionSettings,
+  type LanguagePreference,
 } from "../core/settings";
 import { clearVault, sessionVaultSize } from "../content/session-vault";
 
@@ -13,11 +15,14 @@ const filesEl = document.getElementById("intercept-files") as HTMLInputElement;
 const secretsEl = document.getElementById("det-secrets") as HTMLInputElement;
 const piiEl = document.getElementById("det-pii") as HTMLInputElement;
 const iranianEl = document.getElementById("det-iranian") as HTMLInputElement;
+const languageEl = document.getElementById("language") as HTMLSelectElement;
 const allowlistEl = document.getElementById("allowlist") as HTMLTextAreaElement;
 const denylistEl = document.getElementById("denylist") as HTMLTextAreaElement;
 const vaultCountEl = document.getElementById("vault-count") as HTMLElement;
 const clearVaultBtn = document.getElementById("clear-vault") as HTMLButtonElement;
 const siteStatusEl = document.getElementById("site-status") as HTMLElement;
+
+let uiLang: ResolvedLanguage = "en";
 
 function linesOf(value: string): string[] {
   return value
@@ -38,6 +43,7 @@ function readForm(): ExtensionSettings {
     },
     allowlist: linesOf(allowlistEl.value),
     denylist: linesOf(denylistEl.value),
+    language: languageEl.value as LanguagePreference,
   });
 }
 
@@ -48,18 +54,42 @@ function writeForm(settings: ExtensionSettings): void {
   secretsEl.checked = settings.detectors.secrets;
   piiEl.checked = settings.detectors.pii;
   iranianEl.checked = settings.detectors.iranian;
+  languageEl.value = settings.language;
   allowlistEl.value = settings.allowlist.join("\n");
   denylistEl.value = settings.denylist.join("\n");
+}
+
+function applyLanguage(settings: ExtensionSettings): void {
+  uiLang = resolveLanguage(settings.language);
+  const rtl = isRtl(uiLang);
+  document.documentElement.lang = uiLang;
+  document.documentElement.dir = rtl ? "rtl" : "ltr";
+  document.body.dir = rtl ? "rtl" : "ltr";
+
+  for (const el of document.querySelectorAll<HTMLElement>("[data-i18n]")) {
+    const key = el.getAttribute("data-i18n") as MessageKey | null;
+    if (!key) continue;
+    el.textContent = t(key, uiLang);
+  }
+
+  // Keep option labels in their natural script even after bulk i18n pass.
+  for (const opt of languageEl.options) {
+    if (opt.value === "auto") opt.textContent = t("langAuto", uiLang);
+    else if (opt.value === "fa") opt.textContent = t("langFa", uiLang);
+    else if (opt.value === "en") opt.textContent = t("langEn", uiLang);
+  }
+
+  refreshStatusBadge(settings);
 }
 
 function refreshStatusBadge(settings: ExtensionSettings): void {
   // No `tabs` permission (manifest is storage-only). Show global protection state
   // and the sites the content script is allowed to run on.
   if (settings.enabled) {
-    siteStatusEl.textContent = "On · ChatGPT / Claude / Gemini";
+    siteStatusEl.textContent = t("statusOn", uiLang);
     siteStatusEl.className = "badge badge-active";
   } else {
-    siteStatusEl.textContent = "Protection off";
+    siteStatusEl.textContent = t("statusOff", uiLang);
     siteStatusEl.className = "badge badge-inactive";
   }
 }
@@ -67,7 +97,7 @@ function refreshStatusBadge(settings: ExtensionSettings): void {
 async function persist(): Promise<void> {
   const settings = readForm();
   await saveSettings(settings);
-  refreshStatusBadge(settings);
+  applyLanguage(settings);
 }
 
 async function refreshVaultCount(): Promise<void> {
@@ -78,12 +108,14 @@ async function init(): Promise<void> {
   const settings = await loadSettings().catch(() => ({
     ...DEFAULT_SETTINGS,
     detectors: { ...DEFAULT_SETTINGS.detectors },
+    allowlist: [] as string[],
+    denylist: [] as string[],
   }));
   writeForm(settings);
-  refreshStatusBadge(settings);
+  applyLanguage(settings);
   await refreshVaultCount();
 
-  for (const el of [enabledEl, pasteEl, filesEl, secretsEl, piiEl, iranianEl]) {
+  for (const el of [enabledEl, pasteEl, filesEl, secretsEl, piiEl, iranianEl, languageEl]) {
     el.addEventListener("change", () => {
       void persist();
     });
@@ -106,7 +138,7 @@ async function init(): Promise<void> {
     if (area === "local") {
       void loadSettings().then((next) => {
         writeForm(next);
-        refreshStatusBadge(next);
+        applyLanguage(next);
       });
     }
   });

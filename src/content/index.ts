@@ -1,5 +1,6 @@
 import { adapterFor } from "../adapters";
 import { ChatGptAdapter } from "../adapters/chatgpt";
+import { resolveLanguage } from "../core/i18n";
 import { Masker } from "../core/masker";
 import { loadSettings, normalizeSettings, type ExtensionSettings } from "../core/settings";
 import { killEvent } from "./events";
@@ -71,6 +72,7 @@ async function bootstrap(): Promise<void> {
   }
 
   unmasker?.setEnabled(settings.enabled);
+  applyUiLanguage(settings);
 
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
@@ -80,6 +82,7 @@ async function bootstrap(): Promise<void> {
             settings = await loadSettings();
             masker.configure({ settings });
             unmasker?.setEnabled(settings.enabled);
+            applyUiLanguage(settings);
           } catch {
             // keep previous settings
           }
@@ -100,6 +103,12 @@ async function bootstrap(): Promise<void> {
   } catch {
     // storage.onChanged unavailable — popup toggles won't hot-reload; defaults still apply.
   }
+}
+
+function applyUiLanguage(next: ExtensionSettings): void {
+  const lang = resolveLanguage(next.language);
+  reviewBar.setLanguage(lang);
+  unmasker?.setLanguage(lang);
 }
 
 function onKeyDown(event: Event): void {

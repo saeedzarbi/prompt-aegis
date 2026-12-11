@@ -18,7 +18,9 @@ export type EntityType =
   | "CREDIT_CARD"
   | "IR_NATIONAL_ID"
   | "IR_IBAN"
-  | "IR_BANK_CARD";
+  | "IR_BANK_CARD"
+  | "IR_PHONE"
+  | "IR_POSTAL_CODE";
 
 /** A single sensitive span found in the input text (offsets are UTF-16 code units). */
 export interface Detection {

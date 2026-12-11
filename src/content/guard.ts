@@ -1,3 +1,4 @@
+import { entityLabel, summariseDetectionsLocalized, type ResolvedLanguage } from "../core/i18n";
 import type { Masker } from "../core/masker";
 import type { Detection, SiteAdapter } from "../core/types";
 
@@ -63,26 +64,12 @@ export function applyMaskedText(adapter: SiteAdapter, composer: HTMLElement, mas
   }
 }
 
-/** Summarise detections for the review bar, e.g. `2 Secrets, 1 IR_NATIONAL_ID`. */
-export function summariseDetections(detections: readonly Detection[]): string {
-  const counts = new Map<string, number>();
-  for (const d of detections) {
-    const label = labelFor(d.type);
-    counts.set(label, (counts.get(label) ?? 0) + 1);
-  }
-  return [...counts.entries()].map(([label, n]) => `${n} ${label}`).join(", ");
+/** Summarise detections for the review bar, e.g. `2 Secrets, 1 کد ملی`. */
+export function summariseDetections(detections: readonly Detection[], lang: ResolvedLanguage = "en"): string {
+  return summariseDetectionsLocalized(detections, lang);
 }
 
-function labelFor(type: Detection["type"]): string {
-  if (
-    type === "AWS_ACCESS_KEY" ||
-    type === "GITHUB_TOKEN" ||
-    type === "JWT" ||
-    type === "PRIVATE_KEY" ||
-    type === "GENERIC_SECRET" ||
-    type === "DB_CONNECTION_STRING"
-  ) {
-    return "Secrets";
-  }
-  return type;
+/** @deprecated Prefer `entityLabel` from `../core/i18n`. Kept for callers that need a type string. */
+export function labelFor(type: Detection["type"], lang: ResolvedLanguage = "en"): string {
+  return entityLabel(type, lang);
 }

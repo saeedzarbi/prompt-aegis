@@ -1,3 +1,4 @@
+import { isRtl, t, type ResolvedLanguage } from "../../core/i18n";
 import type { Detection } from "../../core/types";
 import { summariseDetections } from "../guard";
 import { REVIEW_BAR_CSS } from "./review-bar-styles";
@@ -36,6 +37,7 @@ export interface ReviewBarController {
   showBlocked(message: string): void;
   hide(): void;
   destroy(): void;
+  setLanguage(lang: ResolvedLanguage): void;
   /** Test helper: closed by default so host pages cannot read the tree. */
   readonly shadowRoot: ShadowRoot | null;
 }
@@ -45,6 +47,7 @@ const HOST_ID = "prompt-aegis-review-host";
 export interface ReviewBarOptions {
   /** Use `open` in unit tests so the tree can be queried. Production uses `closed`. */
   shadowMode?: "open" | "closed";
+  language?: ResolvedLanguage;
 }
 
 /**
@@ -54,6 +57,7 @@ export interface ReviewBarOptions {
  */
 export function createReviewBar(options: ReviewBarOptions = {}): ReviewBarController {
   const mode = options.shadowMode ?? "closed";
+  let language: ResolvedLanguage = options.language ?? "en";
   let host = document.getElementById(HOST_ID) as HTMLElement | null;
   if (!host) {
     host = document.createElement("div");
@@ -73,6 +77,14 @@ export function createReviewBar(options: ReviewBarOptions = {}): ReviewBarContro
   }
 
   let resolveAction: ((action: ReviewAction) => void) | null = null;
+
+  function applyDir(panel: HTMLElement): void {
+    const rtl = isRtl(language);
+    panel.dir = rtl ? "rtl" : "ltr";
+    panel.lang = language;
+    root!.dir = panel.dir;
+    root!.lang = language;
+  }
 
   function hide(): void {
     root!.hidden = true;
@@ -95,13 +107,17 @@ export function createReviewBar(options: ReviewBarOptions = {}): ReviewBarContro
     panel.setAttribute("data-tone", payload.tone ?? (payload.blocked ? "danger" : "warning"));
     panel.setAttribute("role", "alertdialog");
     panel.setAttribute("aria-label", "Prompt Aegis review");
-    panel.dir = "auto";
+    applyDir(panel);
 
     const title = document.createElement("p");
     title.className = "aegis-title";
     title.textContent =
       payload.title ??
-      (payload.blocked ? "Send blocked" : reviewMode === "file" ? "Sensitive file attachment" : "Sensitive data detected");
+      (payload.blocked
+        ? t("reviewBlocked", language)
+        : reviewMode === "file"
+          ? t("reviewTitleFile", language)
+          : t("reviewTitle", language));
     panel.append(title);
 
     if (payload.detail) {
@@ -114,19 +130,20 @@ export function createReviewBar(options: ReviewBarOptions = {}): ReviewBarContro
     const summary = document.createElement("p");
     summary.className = "aegis-summary";
     if (payload.blocked) {
-      summary.textContent = payload.reason ?? "The masked text could not be verified in the composer.";
+      summary.textContent = payload.reason ?? t("reviewBlockedReason", language);
     } else if (payload.detections.length > 0) {
-      summary.textContent = summariseDetections(payload.detections);
+      summary.textContent = summariseDetections(payload.detections, language);
     } else if (payload.reason) {
       summary.textContent = payload.reason;
     } else {
-      summary.textContent = reviewMode === "file" ? "Attachment requires confirmation." : "";
+      summary.textContent = reviewMode === "file" ? t("fileNeedsConfirm", language) : "";
     }
     if (summary.textContent) panel.append(summary);
 
     if (!payload.blocked && payload.maskedPreview) {
       const preview = document.createElement("pre");
       preview.className = "aegis-preview";
+      preview.dir = "auto";
       preview.textContent = truncate(payload.maskedPreview, reviewMode === "file" ? 1500 : 480);
       panel.append(preview);
     }
@@ -135,26 +152,28 @@ export function createReviewBar(options: ReviewBarOptions = {}): ReviewBarContro
     actions.className = "aegis-actions";
 
     if (payload.blocked) {
-      actions.append(button("Dismiss", "aegis-btn aegis-btn-primary", () => finish("dismiss")));
+      actions.append(button(t("dismiss", language), "aegis-btn aegis-btn-primary", () => finish("dismiss")));
     } else if (reviewMode === "file") {
       if (!payload.attachOnly) {
-        actions.append(button("Mask & Attach", "aegis-btn aegis-btn-primary", () => finish("mask-and-attach")));
+        actions.append(
+          button(t("maskAndAttach", language), "aegis-btn aegis-btn-primary", () => finish("mask-and-attach")),
+        );
       }
       actions.append(
-        button("Attach Anyway", "aegis-btn aegis-btn-danger", () => {
-          showAttachAnywayConfirm(panel, finish);
+        button(t("attachAnyway", language), "aegis-btn aegis-btn-danger", () => {
+          showAttachAnywayConfirm(panel, finish, language);
         }),
       );
-      actions.append(button("Cancel", "aegis-btn aegis-btn-ghost", () => finish("dismiss")));
+      actions.append(button(t("cancel", language), "aegis-btn aegis-btn-ghost", () => finish("dismiss")));
     } else {
-      actions.append(button("Mask & Send", "aegis-btn aegis-btn-primary", () => finish("mask-and-send")));
-      actions.append(button("Edit", "aegis-btn", () => finish("edit")));
+      actions.append(button(t("maskAndSend", language), "aegis-btn aegis-btn-primary", () => finish("mask-and-send")));
+      actions.append(button(t("edit", language), "aegis-btn", () => finish("edit")));
       actions.append(
-        button("Send Anyway (once)", "aegis-btn aegis-btn-danger", () => {
-          showSendAnywayConfirm(panel, finish);
+        button(t("sendAnyway", language), "aegis-btn aegis-btn-danger", () => {
+          showSendAnywayConfirm(panel, finish, language);
         }),
       );
-      actions.append(button("Cancel", "aegis-btn aegis-btn-ghost", () => finish("dismiss")));
+      actions.append(button(t("cancel", language), "aegis-btn aegis-btn-ghost", () => finish("dismiss")));
     }
 
     panel.append(actions);
@@ -172,7 +191,7 @@ export function createReviewBar(options: ReviewBarOptions = {}): ReviewBarContro
       maskedPreview: "",
       blocked: true,
       tone: "danger",
-      title: "Prompt Aegis: send blocked",
+      title: `Prompt Aegis: ${t("reviewBlocked", language)}`,
       reason: message,
     });
   }
@@ -183,28 +202,37 @@ export function createReviewBar(options: ReviewBarOptions = {}): ReviewBarContro
     host?.remove();
   }
 
+  function setLanguage(lang: ResolvedLanguage): void {
+    language = lang;
+  }
+
   return {
     show,
     showBlocked,
     hide,
     destroy,
+    setLanguage,
     get shadowRoot() {
       return mode === "open" ? shadow : null;
     },
   };
 }
 
-function showSendAnywayConfirm(panel: HTMLElement, finish: (action: ReviewAction) => void): void {
+function showSendAnywayConfirm(
+  panel: HTMLElement,
+  finish: (action: ReviewAction) => void,
+  language: ResolvedLanguage,
+): void {
   let confirm = panel.querySelector<HTMLElement>(".aegis-confirm");
   if (confirm) return;
   confirm = document.createElement("div");
   confirm.className = "aegis-confirm";
-  confirm.textContent = "This will send the original unmasked text to the AI site once. Are you sure?";
+  confirm.textContent = t("sendAnywayConfirm", language);
   const row = document.createElement("div");
   row.className = "aegis-actions";
-  row.append(button("Yes, send unmasked once", "aegis-btn aegis-btn-danger", () => finish("send-anyway")));
+  row.append(button(t("sendAnywayYes", language), "aegis-btn aegis-btn-danger", () => finish("send-anyway")));
   row.append(
-    button("No, keep reviewing", "aegis-btn", () => {
+    button(t("sendAnywayNo", language), "aegis-btn", () => {
       confirm?.remove();
     }),
   );
@@ -212,17 +240,21 @@ function showSendAnywayConfirm(panel: HTMLElement, finish: (action: ReviewAction
   panel.append(confirm);
 }
 
-function showAttachAnywayConfirm(panel: HTMLElement, finish: (action: ReviewAction) => void): void {
+function showAttachAnywayConfirm(
+  panel: HTMLElement,
+  finish: (action: ReviewAction) => void,
+  language: ResolvedLanguage,
+): void {
   let confirm = panel.querySelector<HTMLElement>(".aegis-confirm");
   if (confirm) return;
   confirm = document.createElement("div");
   confirm.className = "aegis-confirm";
-  confirm.textContent = "This will attach the original unmasked file(s) to the AI site. Are you sure?";
+  confirm.textContent = t("attachAnywayConfirm", language);
   const row = document.createElement("div");
   row.className = "aegis-actions";
-  row.append(button("Yes, attach unmasked", "aegis-btn aegis-btn-danger", () => finish("attach-anyway")));
+  row.append(button(t("attachAnywayYes", language), "aegis-btn aegis-btn-danger", () => finish("attach-anyway")));
   row.append(
-    button("No, keep reviewing", "aegis-btn", () => {
+    button(t("attachAnywayNo", language), "aegis-btn", () => {
       confirm?.remove();
     }),
   );

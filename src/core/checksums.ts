@@ -9,18 +9,30 @@ const DIGIT_CLASS = "0-9\\u06F0-\\u06F9\\u0660-\\u0669";
 export const ANY_DIGIT = `[${DIGIT_CLASS}]`;
 
 /**
- * Map Persian and Arabic-Indic digits to ASCII. Every character maps to exactly
- * one character, so string offsets are preserved.
+ * Index-preserving digit normalisation: maps Persian digits (`۰-۹`, U+06F0–U+06F9)
+ * and Arabic-Indic digits (`٠-٩`, U+0660–U+0669) to ASCII `0-9` with a strict 1:1
+ * character mapping. Length and every non-digit code unit stay unchanged, so
+ * detector offsets into the original text remain valid after validation on the
+ * normalised form (National ID, IBAN mod-97, Luhn, phone, postal code, …).
  */
 export function normalizeDigits(input: string): string {
   let out = "";
-  for (const ch of input) {
-    const code = ch.codePointAt(0)!;
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
     if (code >= 0x06f0 && code <= 0x06f9) out += String.fromCharCode(code - 0x06f0 + 48);
     else if (code >= 0x0660 && code <= 0x0669) out += String.fromCharCode(code - 0x0660 + 48);
-    else out += ch;
+    else out += input.charAt(i);
   }
   return out;
+}
+
+/** Map a single code unit if it is a Persian/Arabic-Indic digit; otherwise return it unchanged. */
+export function normalizeDigitChar(ch: string): string {
+  if (ch.length === 0) return ch;
+  const code = ch.charCodeAt(0);
+  if (code >= 0x06f0 && code <= 0x06f9) return String.fromCharCode(code - 0x06f0 + 48);
+  if (code >= 0x0660 && code <= 0x0669) return String.fromCharCode(code - 0x0660 + 48);
+  return ch;
 }
 
 /** Strip everything that is not an ASCII digit (after digit normalisation). */

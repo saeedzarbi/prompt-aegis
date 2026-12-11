@@ -1,11 +1,16 @@
-// Bundles the extension into ./dist. Load that folder via chrome://extensions -> "Load unpacked".
+// Bundles the extension for Chrome/Edge (./dist) and optionally Firefox (./dist-firefox).
+// Load unpacked via chrome://extensions, edge://extensions, or about:debugging.
 import { deflateSync } from "node:zlib";
 import { build } from "esbuild";
-import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { toFirefoxManifest } from "./lib/manifest.mjs";
 
-await rm("dist", { recursive: true, force: true });
-await mkdir("dist/icons", { recursive: true });
+const target = process.argv.includes("--firefox") ? "firefox" : "chrome";
+const outDir = target === "firefox" ? "dist-firefox" : "dist";
+
+await rm(outDir, { recursive: true, force: true });
+await mkdir(join(outDir, "icons"), { recursive: true });
 
 await build({
   entryPoints: {
@@ -13,29 +18,34 @@ await build({
     popup: "src/popup/popup.ts",
     background: "src/background/index.ts",
   },
-  outdir: "dist",
+  outdir: outDir,
   bundle: true,
   format: "iife",
-  target: "chrome110",
+  target: target === "firefox" ? "firefox115" : "chrome110",
   minify: false, // keep output readable: auditability matters more than size
   sourcemap: false,
   logLevel: "info",
 });
 
+const rawManifest = JSON.parse(await readFile("manifest.json", "utf8"));
+const manifest = target === "firefox" ? toFirefoxManifest(rawManifest) : rawManifest;
+await writeFile(join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 
-await copyFile("manifest.json", "dist/manifest.json");
-await copyFile("src/popup/index.html", "dist/popup.html");
-await copyFile("src/popup/popup.css", "dist/popup.css");
+await copyFile("src/popup/index.html", join(outDir, "popup.html"));
+await copyFile("src/popup/popup.css", join(outDir, "popup.css"));
+await cp("_locales", join(outDir, "_locales"), { recursive: true });
 
 // Icons: copy SVG sources and generate crisp PNGs for the toolbar / store listing.
-await copyFile("assets/icons/icon.svg", "dist/icons/icon.svg");
+await copyFile("assets/icons/icon.svg", join(outDir, "icons/icon.svg"));
 for (const size of [16, 32, 48, 128]) {
   const png = renderShieldPng(size);
-  await writeFile(join("dist/icons", `icon${size}.png`), png);
-  await writeFile(join("assets/icons", `icon${size}.png`), png);
+  await writeFile(join(outDir, "icons", `icon${size}.png`), png);
+  if (target === "chrome") {
+    await writeFile(join("assets/icons", `icon${size}.png`), png);
+  }
 }
 
-console.log("Built extension in ./dist");
+console.log(`Built ${target === "firefox" ? "Firefox" : "Chrome/Edge"} extension in ./${outDir}`);
 
 /** Minimal PNG encoder for a flat-colour "Aegis" shield mark (no image tooling deps). */
 function renderShieldPng(size) {

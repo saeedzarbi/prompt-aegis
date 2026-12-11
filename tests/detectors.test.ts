@@ -9,6 +9,8 @@ import {
   ipv4Detector,
   iranianBankCardDetector,
   iranianNationalIdDetector,
+  iranianPhoneDetector,
+  iranianPostalCodeDetector,
   iranianShebaDetector,
   jwtDetector,
   privateKeyDetector,
@@ -111,6 +113,21 @@ describe("secret detectors", () => {
     it("does not re-mask an existing placeholder", () => {
       expect(values(genericSecretDetector, 'api_key = "[GENERIC_SECRET_1]"')).toEqual([]);
     });
+
+    it("detects Persian secret labels", () => {
+      expect(values(genericSecretDetector, "رمز عبور: hunter2secret99")).toEqual(["hunter2secret99"]);
+      expect(values(genericSecretDetector, "توکن = abcd1234efgh5678")).toEqual(["abcd1234efgh5678"]);
+      expect(values(genericSecretDetector, 'کلید API: "sk_live_persian_test_99"')).toEqual(["sk_live_persian_test_99"]);
+      expect(values(genericSecretDetector, "گذرواژه myPassw0rd!x")).toEqual(["myPassw0rd!x"]);
+      expect(values(genericSecretDetector, "سیکرت: corp-token-7788")).toEqual(["corp-token-7788"]);
+      expect(values(genericSecretDetector, "کد پرسنلی: EMP-99887766")).toEqual(["EMP-99887766"]);
+    });
+
+    it("does not flag normal Persian prose as secrets", () => {
+      expect(values(genericSecretDetector, "این رمز عبور قوی است")).toEqual([]);
+      expect(values(genericSecretDetector, "توکن در این جمله معنی دیگری دارد")).toEqual([]);
+      expect(values(genericSecretDetector, "لطفاً رمز خود را فراموش نکنید")).toEqual([]);
+    });
   });
 
   describe("database connection strings", () => {
@@ -204,9 +221,22 @@ describe("PII detectors", () => {
     it("detects compact, grouped and Persian-digit forms", () => {
       expect(values(iranianShebaDetector, "شبا: IR062960000000100324200001")).toEqual(["IR062960000000100324200001"]);
       expect(values(iranianShebaDetector, "IR06 2960 0000 0010 0324 2000 01")).toEqual(["IR06 2960 0000 0010 0324 2000 01"]);
+      expect(values(iranianShebaDetector, "IR06-2960-0000-0010-0324-2000-01")).toEqual(["IR06-2960-0000-0010-0324-2000-01"]);
       expect(values(iranianShebaDetector, "ir062960000000100324200001")).toEqual(["ir062960000000100324200001"]);
       const persian = "IR" + toPersianDigits("062960000000100324200001");
       expect(values(iranianShebaDetector, persian)).toEqual([persian]);
+      const spacedPersian =
+        "IR" +
+        [
+          toPersianDigits("06"),
+          toPersianDigits("2960"),
+          toPersianDigits("0000"),
+          toPersianDigits("0010"),
+          toPersianDigits("0324"),
+          toPersianDigits("2000"),
+          toPersianDigits("01"),
+        ].join(" ");
+      expect(values(iranianShebaDetector, spacedPersian)).toEqual([spacedPersian]);
     });
 
     it("rejects invalid check digits and wrong lengths", () => {
@@ -236,6 +266,40 @@ describe("PII detectors", () => {
     it("leaves non-Iranian cards to the generic credit card detector", () => {
       expect(values(iranianBankCardDetector, "4111111111111111")).toEqual([]);
       expect(values(creditCardDetector, "4111111111111111")).toEqual(["4111111111111111"]);
+    });
+  });
+
+  describe("Iranian phone numbers", () => {
+    it("detects mobile formats including Persian digits", () => {
+      expect(values(iranianPhoneDetector, "تماس با 09121234567")).toEqual(["09121234567"]);
+      expect(values(iranianPhoneDetector, "0912-123-4567")).toEqual(["0912-123-4567"]);
+      expect(values(iranianPhoneDetector, "+989121234567")).toEqual(["+989121234567"]);
+      expect(values(iranianPhoneDetector, "00989121234567")).toEqual(["00989121234567"]);
+      expect(values(iranianPhoneDetector, toPersianDigits("09121234567"))).toEqual([toPersianDigits("09121234567")]);
+    });
+
+    it("detects major landline area codes", () => {
+      expect(values(iranianPhoneDetector, "021-88776655")).toEqual(["021-88776655"]);
+      expect(values(iranianPhoneDetector, "03133445566")).toEqual(["03133445566"]);
+    });
+
+    it("rejects incomplete numbers", () => {
+      expect(values(iranianPhoneDetector, "091212345")).toEqual([]);
+      expect(values(iranianPhoneDetector, "021123")).toEqual([]);
+    });
+  });
+
+  describe("Iranian postal codes", () => {
+    it("detects context-gated postal codes", () => {
+      expect(values(iranianPostalCodeDetector, "کد پستی 12345-67890")).toEqual(["12345-67890"]);
+      expect(values(iranianPostalCodeDetector, "postal code: 1496754991")).toEqual(["1496754991"]);
+      expect(values(iranianPostalCodeDetector, `کدپستی ${toPersianDigits("1496754991")}`)).toEqual([
+        toPersianDigits("1496754991"),
+      ]);
+    });
+
+    it("ignores bare 10-digit runs without postal context", () => {
+      expect(values(iranianPostalCodeDetector, "شماره پیگیری 1496754991 است")).toEqual([]);
     });
   });
 });
