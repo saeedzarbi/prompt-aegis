@@ -25,6 +25,11 @@ export interface ExtensionSettings {
   allowlist: string[];
   /** Exact substrings that must always be treated as sensitive (GENERIC_SECRET). */
   denylist: string[];
+  /**
+   * Strict encoded-data mode: also mask large opaque Base64 blobs that do not decode to
+   * readable text (possible encrypted / compressed exfiltration). Default off.
+   */
+  strictEncoded: boolean;
   /** Popup / Review Bar language. Default `"auto"` → fa when browser UI is Persian. */
   language: LanguagePreference;
 }
@@ -36,6 +41,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   detectors: { secrets: true, pii: true, iranian: true },
   allowlist: [],
   denylist: [],
+  strictEncoded: false,
   language: "auto",
 };
 
@@ -46,6 +52,7 @@ const SECRET_TYPES = new Set<EntityType>([
   "PRIVATE_KEY",
   "GENERIC_SECRET",
   "DB_CONNECTION_STRING",
+  "ENCODED_DATA",
 ]);
 
 const IRANIAN_TYPES = new Set<EntityType>([
@@ -63,6 +70,8 @@ export function categoryFor(type: EntityType): DetectorCategory {
 }
 
 export function isCategoryEnabled(settings: ExtensionSettings, type: EntityType): boolean {
+  // Encoded spans were already filtered per decoded finding, so they only need *a* detector on.
+  if (type === "ENCODED_DATA") return settings.detectors.secrets || settings.detectors.pii || settings.detectors.iranian;
   return settings.detectors[categoryFor(type)];
 }
 
@@ -83,6 +92,7 @@ export function normalizeSettings(raw: unknown): ExtensionSettings {
       pii: detectors["pii"] === undefined ? true : Boolean(detectors["pii"]),
       iranian: detectors["iranian"] === undefined ? true : Boolean(detectors["iranian"]),
     },
+    strictEncoded: src["strictEncoded"] === undefined ? DEFAULT_SETTINGS.strictEncoded : Boolean(src["strictEncoded"]),
     allowlist: Array.isArray(src["allowlist"]) ? src["allowlist"].filter((x): x is string => typeof x === "string") : [],
     denylist: Array.isArray(src["denylist"]) ? src["denylist"].filter((x): x is string => typeof x === "string") : [],
     language: normalizeLanguage(src["language"]),
@@ -105,6 +115,7 @@ export async function loadSettings(): Promise<ExtensionSettings> {
     "detectors",
     "allowlist",
     "denylist",
+    "strictEncoded",
     "language",
   ])) as Record<string, unknown>;
   return normalizeSettings({ ...DEFAULT_SETTINGS, ...stored });

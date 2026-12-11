@@ -55,6 +55,7 @@ text ──► detectors[] ──► Detection[] ──► resolveOverlaps ─�
 - **Overlap resolution** keeps a non-overlapping subset, preferring higher priority, then longer span, then earlier start.
 - **Category toggles + allow/deny lists** are applied in the masker from `chrome.storage.local` settings.
 - **Code-aware extras:** `.env` / JSON / YAML style secret assignments; hashes and UUIDs are filtered out of generic secret values.
+- **Encoded data:** `createEncodedDataDetector(inner, { accepts, strict })` (`src/core/detectors/encoded.ts`) is appended by the `Masker`. It decodes Base64/hex/percent/unicode-escaped tokens in memory (max 2 layers, 64 KiB per token, bounded work), re-runs the inner detectors on the decoded text and, on a hit, reports the whole original span as `ENCODED_DATA`.
 - **Extending:** implement `Detector`, add it to `defaultDetectors`, add tests with valid and invalid samples.
 
 ## 5. Reversible token vault
