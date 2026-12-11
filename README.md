@@ -46,6 +46,7 @@ Prompt Aegis aims to be one small, readable codebase that covers code and secret
 | 🔑 | **Secrets:** AWS access keys, GitHub tokens, JWTs, PEM private keys, generic `api_key` / `token` / `password` assignments, Persian labels (`رمز عبور`, `توکن`, …), Bearer tokens, database URLs, `.env` / JSON / YAML style assignments | ✅ |
 | 👤 | **PII:** email addresses, IPv4 addresses, credit cards (Luhn) | ✅ |
 | 🇮🇷 | **Iranian identifiers:** national ID, Sheba / IBAN (spaced/dashed), bank cards (Luhn + BIN), mobile/landline phones, context-gated postal codes. Latin, Persian and Arabic-Indic digits | ✅ |
+| 🧩 | **Encoded data (local decode & re-scan):** Base64 / Base64URL, hex, `\xHH`, `%XX` and `\uXXXX` text (including Persian UTF-8), `Authorization: Basic`, Kubernetes `kind: Secret` values, up to 2 nested layers. The whole encoded span becomes one `[ENCODED_DATA_n]` placeholder and unmasks byte-for-byte. Optional **strict mode** also masks large opaque Base64 blobs (off by default) | ✅ |
 | 🌐 | **Bilingual UI (fa/en)** with full RTL, Auto language mode, and store `_locales` | ✅ |
 | 📦 | **Chrome / Edge / Firefox MV3** packaging (`npm run build`, `build:firefox`, `zip:chrome`, `zip:firefox`) | ✅ |
 | 📋 | **Paste interception** (toggle in popup, on by default) and **submit guard** (Enter / Send) | ✅ |

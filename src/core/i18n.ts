@@ -13,6 +13,8 @@ export type MessageKey =
   | "detSecrets"
   | "detPii"
   | "detIranian"
+  | "strictEncoded"
+  | "strictEncodedHint"
   | "allowlist"
   | "allowlistHint"
   | "denylist"
@@ -62,6 +64,8 @@ const EN: Record<MessageKey, string> = {
   detSecrets: "Secrets & credentials",
   detPii: "General PII",
   detIranian: "Iranian IDs & cards",
+  strictEncoded: "Strict encoded-data mode",
+  strictEncodedHint: "Also mask large opaque Base64 blobs that do not decode to readable text.",
   allowlist: "Allowlist",
   allowlistHint: "Exact values that must never be masked (one per line).",
   denylist: "Denylist",
@@ -112,6 +116,8 @@ const FA: Record<MessageKey, string> = {
   detSecrets: "اسرار و اعتبارنامه‌ها",
   detPii: "اطلاعات شخصی عمومی",
   detIranian: "شناسه‌ها و کارت‌های ایرانی",
+  strictEncoded: "حالت سخت‌گیرانه داده‌های کدگذاری‌شده",
+  strictEncodedHint: "بلوک‌های بزرگ Base64 که به متن خوانا تبدیل نمی‌شوند نیز ماسک می‌شوند.",
   allowlist: "فهرست مجاز",
   allowlistHint: "مقادیری که هرگز نباید ماسک شوند (هر خط یک مقدار).",
   denylist: "فهرست ممنوع",
@@ -160,6 +166,7 @@ const ENTITY_LABELS_EN: Record<EntityType, string> = {
   PRIVATE_KEY: "Private Key",
   GENERIC_SECRET: "Secret",
   DB_CONNECTION_STRING: "DB Connection",
+  ENCODED_DATA: "Encoded data",
   EMAIL: "Email",
   IPV4: "IPv4",
   CREDIT_CARD: "Credit Card",
@@ -177,6 +184,7 @@ const ENTITY_LABELS_FA: Record<EntityType, string> = {
   PRIVATE_KEY: "کلید خصوصی",
   GENERIC_SECRET: "رمز/سیکرت",
   DB_CONNECTION_STRING: "رشته اتصال پایگاه‌داده",
+  ENCODED_DATA: "داده کدگذاری‌شده",
   EMAIL: "ایمیل",
   IPV4: "آدرس IPv4",
   CREDIT_CARD: "کارت بانکی",

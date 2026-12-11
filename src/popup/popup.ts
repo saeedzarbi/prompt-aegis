@@ -15,6 +15,7 @@ const filesEl = document.getElementById("intercept-files") as HTMLInputElement;
 const secretsEl = document.getElementById("det-secrets") as HTMLInputElement;
 const piiEl = document.getElementById("det-pii") as HTMLInputElement;
 const iranianEl = document.getElementById("det-iranian") as HTMLInputElement;
+const strictEncodedEl = document.getElementById("strict-encoded") as HTMLInputElement;
 const languageEl = document.getElementById("language") as HTMLSelectElement;
 const allowlistEl = document.getElementById("allowlist") as HTMLTextAreaElement;
 const denylistEl = document.getElementById("denylist") as HTMLTextAreaElement;
@@ -41,6 +42,7 @@ function readForm(): ExtensionSettings {
       pii: piiEl.checked,
       iranian: iranianEl.checked,
     },
+    strictEncoded: strictEncodedEl.checked,
     allowlist: linesOf(allowlistEl.value),
     denylist: linesOf(denylistEl.value),
     language: languageEl.value as LanguagePreference,
@@ -54,6 +56,7 @@ function writeForm(settings: ExtensionSettings): void {
   secretsEl.checked = settings.detectors.secrets;
   piiEl.checked = settings.detectors.pii;
   iranianEl.checked = settings.detectors.iranian;
+  strictEncodedEl.checked = settings.strictEncoded;
   languageEl.value = settings.language;
   allowlistEl.value = settings.allowlist.join("\n");
   denylistEl.value = settings.denylist.join("\n");
@@ -115,7 +118,7 @@ async function init(): Promise<void> {
   applyLanguage(settings);
   await refreshVaultCount();
 
-  for (const el of [enabledEl, pasteEl, filesEl, secretsEl, piiEl, iranianEl, languageEl]) {
+  for (const el of [enabledEl, pasteEl, filesEl, secretsEl, piiEl, iranianEl, strictEncodedEl, languageEl]) {
     el.addEventListener("change", () => {
       void persist();
     });

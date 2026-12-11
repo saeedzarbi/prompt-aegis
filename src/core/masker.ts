@@ -1,5 +1,6 @@
 import { defaultDetectors } from "./detectors";
 import { createDenylistDetector } from "./detectors/denylist";
+import { createEncodedDataDetector } from "./detectors/encoded";
 import { isCategoryEnabled, type ExtensionSettings } from "./settings";
 import type { Detection, Detector, EntityType, Mapping, MaskResult } from "./types";
 
@@ -160,6 +161,13 @@ export class Masker {
   private buildDetectors(settings: ExtensionSettings | undefined): Detector[] {
     const base = [...defaultDetectors];
     if (settings?.denylist?.length) base.push(createDenylistDetector(settings.denylist));
+    // Encoded spans are re-scanned with everything above, honouring category toggles and the allowlist.
+    base.push(
+      createEncodedDataDetector([...base], {
+        accepts: (d) => this.accepts(d),
+        strict: settings?.strictEncoded === true,
+      }),
+    );
     return base;
   }
 

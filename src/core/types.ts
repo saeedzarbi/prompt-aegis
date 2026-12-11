@@ -12,6 +12,8 @@ export type EntityType =
   | "PRIVATE_KEY"
   | "GENERIC_SECRET"
   | "DB_CONNECTION_STRING"
+  // Sensitive data hidden inside Base64 / hex / percent / unicode-escaped text
+  | "ENCODED_DATA"
   // Personal & financial data
   | "EMAIL"
   | "IPV4"
